@@ -1,0 +1,142 @@
+[
+ {
+  "name": "Hamro Jhola",
+  "category": "Clothing & Fashion",
+  "area": "Baneshwor",
+  "address": "Bijay Chowk",
+  "url": "https://tomdum.com/b/hamro-jhola",
+  "reviews": 1,
+  "description": "Online clothing store offering stylish, affordable fashion delivered to your doorstep.",
+  "claimed": true
+ },
+ {
+  "name": "Neat Business",
+  "category": "Cleaning Services",
+  "area": "Baneshwor",
+  "address": "Bijay Chowk",
+  "url": "https://tomdum.com/b/neat-business-2",
+  "reviews": 0,
+  "description": "Cleaning products such as toilet cleaner, laundry detergent and dish washing detergent.",
+  "claimed": true
+ },
+ {
+  "name": "Nesfield International College",
+  "category": "School & College",
+  "area": "Patan",
+  "address": "Batuk Bhairab",
+  "url": "https://tomdum.com/b/nesfield-international-college",
+  "reviews": 30,
+  "description": "",
+  "claimed": true
+ },
+ {
+  "name": "Mamba sports centre",
+  "category": "Sports & Outdoors",
+  "area": "Buddhanagar",
+  "address": "",
+  "url": "https://tomdum.com/b/mamba-sports-centre",
+  "reviews": 30,
+  "description": "",
+  "claimed": true
+ },
+ {
+  "name": "Amar Paan Bhandar",
+  "category": "Paan",
+  "area": "Balkumari",
+  "address": "Hakha-Chusika nani galli",
+  "url": "https://tomdum.com/b/amar-paan-bhandar",
+  "reviews": 3,
+  "description": "",
+  "claimed": true
+ },
+ {
+  "name": "Rabi Paan Bhandar",
+  "category": "Paan",
+  "area": "Balkumari",
+  "address": "Ring Road",
+  "url": "https://tomdum.com/b/rabi-paan-bhandar",
+  "reviews": 16,
+  "description": "Paan, cigarettes, snacks, cold drinks and bus ticket booking.",
+  "claimed": true
+ },
+ {
+  "name": "electron solution",
+  "category": "Computer & IT Services",
+  "area": "Patan",
+  "address": "Haugal",
+  "url": "https://tomdum.com/b/electron-solution",
+  "reviews": 0,
+  "description": "Software company.",
+  "claimed": true
+ },
+ {
+  "name": "Sarawagi Rugs",
+  "category": "Furniture & Home Decor",
+  "area": "Chabahil",
+  "address": "5th Floor SBI Building, Chucchepati",
+  "url": "https://tomdum.com/b/sarawagi-rugs",
+  "reviews": 7,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "Evohome",
+  "category": "Furniture & Home Decor",
+  "area": "Koteshwar",
+  "address": "",
+  "url": "https://tomdum.com/b/evohome",
+  "reviews": 30,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "Tibet Rug House",
+  "category": "Furniture & Home Decor",
+  "area": "Boudha",
+  "address": "6 Boudha Rd",
+  "url": "https://tomdum.com/b/tibet-rug-house",
+  "reviews": 12,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "NP Rugs",
+  "category": "Furniture & Home Decor",
+  "area": "Chabahil",
+  "address": "780 Tusal Marg",
+  "url": "https://tomdum.com/b/np-rugs",
+  "reviews": 24,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "CARPET HOUSE BOUDHA",
+  "category": "Furniture & Home Decor",
+  "area": "Boudha",
+  "address": "Opposite Hyatt Regency",
+  "url": "https://tomdum.com/b/carpet-house-boudha",
+  "reviews": 23,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "Buy Tibetan Rugs",
+  "category": "Furniture & Home Decor",
+  "area": "Boudha",
+  "address": "Boudhanath Sadak",
+  "url": "https://tomdum.com/b/buy-tibetan-rugs",
+  "reviews": 27,
+  "description": "",
+  "claimed": false
+ },
+ {
+  "name": "PARADISE FURNISHING",
+  "category": "Furniture & Home Decor",
+  "area": "Ward 30",
+  "address": "Charkhal Rd",
+  "url": "https://tomdum.com/b/paradise-furnishing-best-furnishing-store-in-kathmandu",
+  "reviews": 30,
+  "description": "Furnishing store in Kathmandu.",
+  "claimed": false
+ }
+]
