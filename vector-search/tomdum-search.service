@@ -1,0 +1,14 @@
+# Copy to /etc/systemd/system/tomdum-search.service (see README step 6).
+# Change User and the paths if your folder is somewhere else.
+[Unit]
+Description=Tomdum vector search API
+After=network.target postgresql.service ollama.service
+
+[Service]
+User=REPLACE_WITH_YOUR_USER
+WorkingDirectory=/opt/tomdum-search
+ExecStart=/opt/tomdum-search/.venv/bin/uvicorn search_api:app --host 0.0.0.0 --port 8100
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

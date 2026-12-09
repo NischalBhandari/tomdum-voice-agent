@@ -19,12 +19,15 @@ gcp-key*.json
 calls/
 callbacks.jsonl
 do_not_call.jsonl
+listing_leads.jsonl
+sms_outbox.jsonl
 *.log
 
 # Downloaded models
 models/
 *.onnx
 *.gguf
+*.part
 
 # Editors and OS
 .vscode/

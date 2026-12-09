@@ -12,7 +12,7 @@ A self-hosted AI phone agent for [Tomdum](https://tomdum.com), a Kathmandu busin
                           Ubuntu 22.04 home server (192.168.0.50)
                                    │  call audio streamed over the LAN
                                    ▼
-                       Windows laptop with RTX 4060 (AI brain)
+                       Windows laptop, RTX 4050 6 GB (AI brain)
                          speech-to-text  ->  LLM + Tomdum tools  ->  text-to-speech
                          local: faster-whisper, Ollama        cloud: Google Chirp STT, Gemini (Nepali)
 ```
@@ -30,6 +30,7 @@ Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 | [`bench-test/wired/`](bench-test/wired/) | Phase 0 bench test with a TRRS splitter cable into the server's audio jacks, plus ADB call control | Ubuntu server |
 | [`bench-test/bluetooth/`](bench-test/bluetooth/) | Phase 0 bench test with no cables: the server pairs with the phone as a Bluetooth hands-free kit (oFono + PulseAudio) | Ubuntu server |
 | [`laptop-voice-test/`](laptop-voice-test/) | Simulated calls: talk to the agent through the laptop's mic and speakers (inbound support and outbound marketing, English) | Windows laptop |
+| [`vector-search/`](vector-search/) | Semantic search over Tomdum listings: pgvector + Ollama bge-m3 + a small LAN API the agent calls | Ubuntu server |
 
 Each folder has its own README with setup and run steps.
 
