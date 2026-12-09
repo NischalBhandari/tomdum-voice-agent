@@ -1,0 +1,13 @@
+# Copy to /etc/systemd/system/tomdum-brief.service (see README). Change User and the path if needed.
+[Unit]
+Description=Tomdum call brief API (read-only)
+After=network.target postgresql.service
+
+[Service]
+User=REPLACE_WITH_YOUR_USER
+WorkingDirectory=/var/www/tomdum-voice-agent/call-brief
+ExecStart=/var/www/tomdum-voice-agent/call-brief/.venv/bin/uvicorn brief_api:app --host 0.0.0.0 --port 8101
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

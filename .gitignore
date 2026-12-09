@@ -8,6 +8,7 @@ venv/
 # Secrets and credentials (Google Cloud keys, API tokens)
 .env
 .env.*
+!.env.example
 *.pem
 *-credentials.json
 service-account*.json
@@ -20,6 +21,7 @@ calls/
 callbacks.jsonl
 do_not_call.jsonl
 listing_leads.jsonl
+onboarding_leads.jsonl
 sms_outbox.jsonl
 *.log
 

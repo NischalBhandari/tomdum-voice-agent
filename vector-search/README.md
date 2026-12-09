@@ -160,6 +160,35 @@ add:
 ```
 New or edited listings are searchable within 5 minutes.
 
+## Why a plain vector search isn't enough (and what search_api.py does about it)
+
+The first version embedded the whole question. "best carpets in Baneshwor" became
+one vector that mixed *carpets* with *Baneshwor*, and every Baneshwor listing
+mentions Baneshwor. So a spa in Baneshwor looked about as close as a carpet shop
+in Boudha, and the area won. The fix has four parts:
+
+1. **Split WHAT from WHERE.** Area names are looked up in your `areas` table and
+   removed from the question, along with filler like "can you tell me where I
+   can find the best". Only the WHAT ("carpets") gets embedded. The area becomes
+   a filter. `"understood"` in every response shows how the question was split.
+2. **Hybrid search.** Vectors are good at meaning but can miss exact words, and
+   keywords are the opposite. Each listing also gets a keyword check using
+   Postgres full-text search with English stemming, so "carpets" matches
+   "Carpet House". `score = vec + 0.15 if the word is in the name/category + 0.05
+   if it's anywhere in the listing`.
+3. **A relevance bar.** A listing only counts if it has a keyword hit or its
+   vector similarity is at least `MIN_SCORE` (0.5 by default). Without this,
+   vector search always returns *something*, even when nothing fits.
+4. **Nearby fallback.** If the area has too few matches, the closest matching
+   listings in other areas are added by map distance, using business map pins or
+   area centres. `"note"` says so, e.g. *"Nothing matching is listed in Baneshwor.
+   The closest is in Boudha, about 3.9 km away."* The phone agent reads that note,
+   so it can be honest with callers.
+
+**Tuning:** add `&debug=true` to a search to see `vec`, `kw_name` and `kw_text`
+for each result. If good matches usually have `vec` above 0.55 and junk below
+0.45, set `MIN_SCORE=0.5` in `.env` and restart the service.
+
 ## Using it from the voice agent
 
 `laptop-voice-test/agent.py` now calls `http://192.168.0.50:8100` for

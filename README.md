@@ -1,25 +1,26 @@
 # tomdum-voice-agent
 
-A self-hosted AI phone agent for [Tomdum](https://tomdum.com), a Kathmandu business listing, blog and news site. It answers customer support calls and makes outbound marketing calls to listed businesses, using an ordinary Android phone and SIM instead of a paid telephony service.
+An AI phone agent, "Ravi", for [Tomdum](https://tomdum.com), a Kathmandu business directory. Ravi is Tomdum's receptionist for incoming calls and its marketing officer for outgoing ones. He calls businesses listed on Tomdum in Nepali, learns about them, explains why a free Tomdum page helps them reach customers even without a website, and onboards them. Calls go through an ordinary Android phone and SIM instead of a paid telephony service.
 
 ## How it works
 
 ```
- Caller  ──(mobile network)──>  Android phone (Samsung Galaxy J2)
-                                   │  call audio + call control
-                                   │  (wired TRRS splitter + ADB, or Bluetooth hands-free)
-                                   ▼
-                          Ubuntu 22.04 home server (192.168.0.50)
-                                   │  call audio streamed over the LAN
-                                   ▼
-                       Windows laptop, RTX 4050 6 GB (AI brain)
-                         speech-to-text  ->  LLM + Tomdum tools  ->  text-to-speech
-                         local: faster-whisper, Ollama        cloud: Google Chirp STT, Gemini (Nepali)
+ Business owner ──(mobile network)──> Android phone (Samsung Galaxy J2)
+                                          │ call audio + call control (TRRS splitter + ADB)
+                                          ▼
+ Ubuntu home server (192.168.0.50) ─────────────────────────────────────────────
+   agent (call loop, tools)  ◄──►  call-brief API :8101 ─┐
+                             ◄──►  vector-search API :8100 ├─► Postgres (site DB, read-only)
+                                                         ┘
+        │ ears + voice                 │ brain
+        ▼                              ▼
+   ElevenLabs (Nepali STT + TTS)   Google Gemini (LLM)          optional: Ollama on the GPU laptop
 ```
 
 - **Phone bridge:** the Galaxy J2 stays plugged into the home server. The server dials, answers and hangs up, and moves call audio in and out of the phone.
-- **AI:** the laptop's GPU runs speech recognition and the language model. Google Cloud handles Nepali speech and language in phase 1.
-- **Tools:** the agent looks up real Tomdum listings, takes callback requests, and keeps a do-not-call list.
+- **Brain, ears and voice:** Gemini, plus ElevenLabs speech-to-text and voice, all reached over the internet, so the whole agent can run on the server. Local options (Ollama and Whisper on the laptop GPU, Kokoro voice) remain as fallbacks.
+- **What Ravi knows:** a knowledge base about Tomdum, a call script, and a per-business "call brief" from the site's database (claimed or not, what the page is missing, reviews, nearby competition).
+- **What Ravi does:** saves onboarding details, texts claim and listing links, books callbacks, finds businesses for customers, and keeps a do-not-call list.
 
 Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 
@@ -29,18 +30,19 @@ Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 | --- | --- | --- |
 | [`bench-test/wired/`](bench-test/wired/) | Phase 0 bench test with a TRRS splitter cable into the server's audio jacks, plus ADB call control | Ubuntu server |
 | [`bench-test/bluetooth/`](bench-test/bluetooth/) | Phase 0 bench test with no cables: the server pairs with the phone as a Bluetooth hands-free kit (oFono + PulseAudio) | Ubuntu server |
-| [`laptop-voice-test/`](laptop-voice-test/) | Simulated calls: talk to the agent through the laptop's mic and speakers (inbound support and outbound marketing, English) | Windows laptop |
+| [`laptop-voice-test/`](laptop-voice-test/) | The agent, Ravi: knowledge base, call script, tools, and the call loop. For now you talk to him through a mic and speakers | Laptop now, server later |
+| [`call-brief/`](call-brief/) | Read-only API: everything the database knows about one business before Ravi calls it, plus a list of whom to call | Ubuntu server |
 | [`vector-search/`](vector-search/) | Semantic search over Tomdum listings: pgvector + Ollama bge-m3 + a small LAN API the agent calls | Ubuntu server |
 
 Each folder has its own README with setup and run steps.
 
 ## Roadmap
 
-1. **Phase 0, phone bridge:** prove the server can place and answer calls through the phone with clear audio both ways (wired or Bluetooth). No AI yet.
-2. **Laptop simulation:** the full conversation loop (Whisper, Ollama, text-to-speech, Tomdum tools) tested with a mic and speakers.
-3. **Phase 1, inbound support:** connect the phone bridge to the AI over the LAN; add Nepali with Google Chirp 3 speech-to-text and Gemini.
-4. **Phase 2, outbound marketing:** calls to listed businesses only, with the agent saying it is an AI and honouring the do-not-call list.
+1. **Phase 0, phone bridge:** prove the server can place and answer calls through the phone with clear audio both ways. No AI yet.
+2. **Simulated calls (now):** the full conversation with Ravi through a mic and speakers, in Nepali with Gemini and ElevenLabs.
+3. **Phase 1, real calls:** move the agent to the server and connect it to the phone bridge.
+4. **Phase 2, outbound campaigns:** call lists from the database, always with the AI disclosure and the do-not-call list.
 
 ## Privacy
 
-Call recordings, transcripts, callback requests and the do-not-call list contain callers' personal details, so `.gitignore` keeps them out of the repository, along with cloud credentials.
+Call recordings, transcripts, onboarding leads, callback requests and the do-not-call list contain people's details, so `.gitignore` keeps them out of the repository, along with `.env` files holding API keys.
