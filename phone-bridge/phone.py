@@ -1,4 +1,5 @@
-"""Control the call phone (Samsung Galaxy J2) over ADB: see who is calling, answer, dial, hang up.
+"""Control the call phone over ADB (tested on a Samsung Galaxy J2 / Android 7; written for any
+Android 5 to 10 phone, including the Huawei P smart / EMUI 9): see who is calling, answer, dial, hang up.
 
 No root and no app on the phone: everything uses `adb shell` commands that any phone with
 USB debugging accepts.
@@ -59,9 +60,14 @@ class Phone:
         rows = [l.split() for l in self.adb("devices").splitlines()[1:] if l.strip()]
         ready = [r[0] for r in rows if len(r) > 1 and r[1] == "device"]
         if self.serial and self.serial not in ready:
-            seen = ", ".join(" ".join(r) for r in rows) or "nothing"
-            raise PhoneError(f"Phone {self.serial} not ready (adb sees: {seen}). Check the USB cable "
-                             f"and accept the USB debugging prompt on the phone.")
+            if len(ready) == 1:  # a different phone is plugged in (e.g. swapped the J2 for the Huawei)
+                print(f"Note: ADB_SERIAL is {self.serial}, but the only phone plugged in is {ready[0]}; "
+                      f"using that. Put ADB_SERIAL={ready[0]} in .env (or leave it empty).")
+                self.serial = ready[0]
+            else:
+                seen = ", ".join(" ".join(r) for r in rows) or "nothing"
+                raise PhoneError(f"Phone {self.serial} not ready (adb sees: {seen}). Check the USB cable "
+                                 f"and accept the USB debugging prompt on the phone.")
         if not ready:
             raise PhoneError("No phone found by adb. Plug it in, enable USB debugging and accept the prompt.")
         if not self.serial:

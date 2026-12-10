@@ -1,4 +1,4 @@
-"""Puja on real phone calls: the home server answers and places calls through the Galaxy J2.
+"""Puja on real phone calls: the home server answers and places calls through the call phone (Galaxy J2 or Huawei P smart).
 
     caller's voice: phone headset out -> server mic-in (pink)  -> ears (speech-to-text)
     Puja's voice:   voice (text-to-speech) -> server line-out (green) -> phone headset mic
@@ -226,7 +226,7 @@ def outbound(args, lang: str):
 def watch(seconds: float):
     phone = Phone()
     print(f"Phone: {phone.check()}")
-    print("Printing the call state when it changes. Call the J2 from your mobile, answer and hang up,\n"
+    print("Printing the call state when it changes. Call the phone from your mobile, answer and hang up,\n"
           "or dial out from it, to see what it reports. Ctrl+C to stop.\n")
     last, end = None, time.time() + seconds
     while time.time() < end:
@@ -249,7 +249,7 @@ def line_test(args):
     """Answer one incoming call and test the sound both ways, with no AI (like the bench test)."""
     import numpy as np
     phone = Phone()
-    print(f"Phone: {phone.check()}\nCall the J2 now ...")
+    print(f"Phone: {phone.check()}\nCall the phone now ...")
     while phone.read()["state"] != RINGING:
         time.sleep(0.3)
     time.sleep(args.ring_delay)

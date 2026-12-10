@@ -1,9 +1,9 @@
 # Phone bridge: Puja on real phone calls
 
-The home server answers and places calls through the Samsung Galaxy J2, and Puja talks on them. This is the same Puja as in `laptop-voice-test/` (same call script, knowledge base and tools). Only the mic and speakers are swapped for the phone line, and ADB picks up, dials and hangs up.
+The home server answers and places calls through an Android phone plugged into it (first the Samsung Galaxy J2, now the Huawei P smart), and Puja talks on them. This is the same Puja as in `laptop-voice-test/` (same call script, knowledge base and tools). Only the mic and speakers are swapped for the phone line, and ADB picks up, dials and hangs up.
 
 ```
-Caller ──(mobile network)──> Galaxy J2 ── TRRS splitter ──┬─ headphone ──> server mic-in (pink)   caller's voice -> Puja's ears
+Caller ──(mobile network)──> Call phone ── TRRS splitter ──┬─ headphone ──> server mic-in (pink)   caller's voice -> Puja's ears
                                 │                         └─ mic <──────── server line-out (green) Puja's voice -> caller
                                 └── micro-USB (ADB): ringing? who? answer, dial, hang up
 ```
@@ -47,7 +47,7 @@ cp .env.example .env
 nano .env
 ```
 
-Paste `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` from your laptop's `laptop-voice-test/.env`. The phone settings are already filled in for your J2 and `sysdefault`. Save with Ctrl+O, Enter, then Ctrl+X.
+Paste `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` from your laptop's `laptop-voice-test/.env`. The phone settings are already filled in for `sysdefault`. Save with Ctrl+O, Enter, then Ctrl+X.
 
 **4. Check everything without a call.**
 
@@ -55,7 +55,7 @@ Paste `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` from your
 .venv/bin/python phone_agent.py --check
 ```
 
-You want to see the phone (SM-J2..., serial 76bacc69), `Sound input: OK`, `Sound output: OK`, and OK for Gemini and ElevenLabs. If the sound devices fail, run `.venv/bin/python phone_agent.py --list-devices` and put the right number in `AUDIO_IN` / `AUDIO_OUT` (6 worked in the bench test).
+You want to see the phone model and serial, `Sound input: OK`, `Sound output: OK`, and OK for Gemini and ElevenLabs. If the sound devices fail, run `.venv/bin/python phone_agent.py --list-devices` and put the right number in `AUDIO_IN` / `AUDIO_OUT` (6 worked in the bench test).
 
 **5. Check that the server sees a call coming in.**
 
@@ -80,6 +80,9 @@ If something is off:
 | What happens | Fix |
 | --- | --- |
 | It rings but Puja never answers | Look for `Could not answer` in the output. Make sure the J2's screen is on (Developer options, Stay awake). Then try `ANSWER_KEYS=KEYCODE_HEADSETHOOK` in `.env` |
+| Silent both ways, or music on the J2 plays from its speaker | The J2 isn't detecting the splitter. Unplug and replug it firmly (no case), or restart the J2 with `adb reboot`. Music must stop coming from the speaker |
+| Puja's ears get nothing (peak about 0.001 in `--line-test`) | The server is listening on the wrong jack. If the cable is in the front mic jack: `amixer -c 0 sset 'Capture Source' 'Front Mic'` (or `'Rear Mic'` for the back), then `sudo alsactl store` |
+| Peak 1.0 in `--line-test` (distorted, Puja mishears) | Too loud: `amixer -c 0 sset Capture 50%` and lower the mic boost in `alsamixer`, then `sudo alsactl store` |
 | Puja answers but doesn't react when you talk | Her ears are not hearing you. Run `--levels` (below) and lower `SPEECH_THRESHOLD`, or set `AUDIO_IN_GAIN=2` |
 | Puja keeps saying "हजुर" or answers when nobody spoke | The line noise is above the threshold. Run `--levels` and raise `SPEECH_THRESHOLD` |
 | You hear Puja distorted or too loud | Lower the green jack's volume in `alsamixer`, or set `AUDIO_OUT_GAIN=0.5` |
@@ -115,6 +118,18 @@ cd ../phone-bridge
 `--targets` lists businesses worth calling. `--outbound` shows the call brief and asks you to type `yes` before dialing. If the service is running, the call is queued and the service dials as soon as the line is free (watch it with `journalctl -u tomdum-phone -f`). For a first outbound test, pick a business whose owner you know, or your own listing.
 
 Android says "in a call" as soon as it starts dialing, so Puja checks the phone's detailed call state to know when they really pick up. Run `--watch` and dial out from the J2 by hand once: if you see `precise=3 (dialing)` change to `precise=1 (active)` when the other side answers, this works. If it shows `precise=not reported` and `telecom=-`, Puja instead waits for the other side to say hello, which a caller tune can confuse. Tell me what `--watch` shows and I'll adjust.
+
+## Using a different phone (Huawei P smart)
+
+Nothing in the code is tied to the J2. To switch phones:
+
+1. On the Huawei: Settings > System > About phone, tap **Build number** 7 times. Then Settings > System > Developer options: turn on **USB debugging**, **Allow ADB debugging in charge only mode** and **Stay awake**.
+2. Stop the service if it runs (`sudo systemctl stop tomdum-phone`), move the USB cable and the splitter to the Huawei, and accept the "Allow USB debugging?" prompt on its screen (tick "Always allow").
+3. `adb devices` should list it as `device`. Empty `ADB_SERIAL` in `.env` (or put the new serial there).
+4. Play a song on the Huawei: it must NOT come out of its speaker (that means the splitter is detected). Then run `--check`, `--watch` (call it from your mobile) and `--line-test`.
+5. If it rings but isn't answered, try `ANSWER_KEYS=KEYCODE_HEADSETHOOK` in `.env`. If Puja's hang-up doesn't end the call, try `HANGUP_KEYS=KEYCODE_HEADSETHOOK,KEYCODE_ENDCALL`.
+
+The mixer settings on the server (front mic jack, levels) stay the same, but re-check the level with `--line-test`, because each phone's headset output is a bit louder or quieter.
 
 ## Notes
 
