@@ -1,6 +1,6 @@
 # Tomdum call brief
 
-Before Ravi calls a business, he needs to know about it: is its page claimed, what's missing, how many reviews it has, and how it compares with similar businesses nearby. This small read-only API on the home server answers that from the site's Postgres database.
+Before Puja calls a business, she needs to know about it: is its page claimed, what's missing, how many reviews it has, and how it compares with similar businesses nearby. This small read-only API on the home server answers that from the site's Postgres database.
 
 ```
 agent.py --outbound "Glow Salon"

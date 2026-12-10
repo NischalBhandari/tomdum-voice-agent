@@ -1,0 +1,14 @@
+# Copy to /etc/systemd/system/tomdum-status.service (see README). Change User and the path if needed.
+[Unit]
+Description=Tomdum status page (read-only checks of everything Puja needs)
+After=network-online.target postgresql.service
+
+[Service]
+User=REPLACE_WITH_YOUR_USER
+WorkingDirectory=/var/www/tomdum-voice-agent/status
+ExecStart=/var/www/tomdum-voice-agent/status/.venv/bin/uvicorn status_api:app --host 0.0.0.0 --port 8103
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

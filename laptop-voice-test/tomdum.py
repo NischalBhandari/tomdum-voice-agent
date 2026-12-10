@@ -5,6 +5,7 @@ so the same loop could run a different business by swapping this file.
 """
 import json
 import os
+import re
 import time
 
 try:
@@ -263,6 +264,42 @@ def run_tool(name: str, args: dict):
         return TOOL_FUNCS[name](**args)
     except TypeError as e:  # the model left out a required detail
         return {"error": f"missing details: {e}"}
+
+
+# ---------- saying and hearing the brand name ----------
+
+def _variant_pattern(variants: list[str]) -> re.Pattern:
+    """'tamdam' also matches 'Tam dam', 'TAM-DAM'; Devanagari variants match as written."""
+    alts = []
+    for v in sorted(set(variants), key=len, reverse=True):
+        v = v.replace(" ", "").replace("-", "")
+        if v.isascii():
+            half = len(v) // 2  # allow a space or hyphen in the middle
+            alts.append(r"(?<![A-Za-z])" + re.escape(v[:half]) + r"[\s-]?" + re.escape(v[half:]) + r"(?![A-Za-z])")
+        else:
+            alts.append(re.escape(v))
+    return re.compile("(" + "|".join(alts) + ")", re.IGNORECASE)
+
+
+PRON = SCRIPT.get("pronunciation", {})
+BRAND = PRON.get("brand", "Tomdum")
+_HEARD = _variant_pattern(PRON.get("heard_as", []) + [BRAND])
+# the brand, plus a space when a Nepali suffix follows ("Tomdum को"), so the suffix can be joined back on
+_BRAND_IN_TEXT = re.compile(re.escape(BRAND) + r"(\s(?=[\u0900-\u097F]))?", re.IGNORECASE)
+
+
+def fix_heard(text: str) -> str:
+    """Speech-to-text output: 'Hello Tamdam' -> 'Hello Tomdum'."""
+    return _HEARD.sub(BRAND, text)
+
+
+def for_voice(text: str, lang: str, spoken: str | None = None) -> str:
+    """Just before speaking: swap 'Tomdum' for the spelling that makes the voice say 'tum-dum'.
+
+    In Nepali the suffix is joined back on: 'Tomdum को' -> 'टम्डम्को'."""
+    spoken = spoken or PRON.get(lang) or BRAND
+    joiner = "" if not spoken.isascii() else " "
+    return _BRAND_IN_TEXT.sub(lambda m: spoken + (joiner if m.group(1) else ""), text)
 
 
 # ---------- prompts ----------

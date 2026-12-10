@@ -1,0 +1,345 @@
+"""Puja's brain for the tomdum.com support widget. Private: only the website's API (apps/api) talks to it.
+
+The website (TomDum.com repo, apps/api) is the public door: it checks reCAPTCHA, per-IP limits,
+the daily spend ceiling and blocked IPs, keeps the usage tables in Postgres (Prisma), and then
+asks this service for Puja's answers. This service only thinks and speaks:
+
+    POST /internal/chat    {session, ip, lang, history, message} -> {reply, off_topic, cards, usage}
+    WS   /internal/voice?session=&lang=&max_seconds=&idle_seconds=   browser voice call, spliced through by apps/api
+    GET  /health           keys present + brain (Gemini / laptop) status
+
+Both /internal routes need the header X-Internal-Key = SUPPORT_INTERNAL_KEY (the same value as in
+apps/api/.env). Listen on 127.0.0.1 only:   uvicorn support_api:app --host 127.0.0.1 --port 8102
+During a call, usage is sent to apps/api after every turn (POST {SITE_API_URL}/support/internal/usage),
+which answers whether the call may go on (spend ceiling, off-topic strikes).
+"""
+import asyncio
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+HERE = Path(__file__).parent
+load_dotenv(HERE / ".env")  # before importing modules that read settings at import time
+
+import httpx  # noqa: E402
+import numpy as np  # noqa: E402
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
+
+import puja_web  # noqa: E402
+
+app = FastAPI(title="Puja brain (website)", docs_url=None, redoc_url=None, openapi_url=None)
+INTERNAL_KEY = os.environ.get("SUPPORT_INTERNAL_KEY", "")
+SITE_API = os.environ.get("SITE_API_URL", "http://127.0.0.1:4000").rstrip("/")
+MAX_CHARS = int(os.environ.get("MAX_MESSAGE_CHARS", "500"))
+ERROR = "Sorry, something went wrong on our side. Please try again in a moment."
+
+
+def key_ok(key: str | None) -> bool:
+    return bool(INTERNAL_KEY) and secrets.compare_digest(key or "", INTERNAL_KEY)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "internal_key": bool(INTERNAL_KEY), "gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
+            "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")),
+            "search_url": puja_web.tomdum.SEARCH_URL, "brains": puja_web.brain_status()}
+
+
+# ---------- chat ----------
+
+class Msg(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(max_length=4000)
+
+
+class ChatBody(BaseModel):
+    session: str = Field(max_length=64)
+    ip: str = Field("", max_length=64)
+    lang: str = Field("en", pattern="^(en|ne)$")
+    history: list[Msg] = Field(default_factory=list, max_length=30)
+    message: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/internal/chat")
+def chat(body: ChatBody, x_internal_key: str | None = Header(None)):
+    if not key_ok(x_internal_key):
+        raise HTTPException(403, "forbidden")
+    history = [{"role": "system", "content": puja_web.system_prompt("chat", body.lang)}]
+    history += [{"role": m.role, "content": m.content} for m in body.history]
+    history.append({"role": "user", "content": body.message[:MAX_CHARS]})
+    turn = puja_web.Turn({"id": body.session, "ip": body.ip, "saves": 0}, "chat")
+    try:
+        text, off, used = turn.reply(history)
+    except BaseException as e:  # noqa: BLE001  every brain down, key missing, ...
+        print(f"[chat error] {e}")
+        raise HTTPException(503, "brain unavailable")
+    return {"reply": text, "off_topic": off, "cards": turn.cards, "usage": used}
+
+
+# ---------- voice ----------
+
+ELEVEN = "https://api.elevenlabs.io/v1"
+IN_RATE, OUT_RATE = 16000, 24000
+FRAME = 0.02  # seconds of audio per analysis frame
+TTS_MODEL = {"model": os.environ.get("ELEVENLABS_TTS_MODEL", "eleven_v3_conversational")}
+GREETING_AUDIO: dict[str, bytes] = {}  # the greeting is the same every call: make it once, play it free
+GOODBYES = {
+    "time_limit": "That's the time limit for a call. Thank you for calling Tomdum!",
+    "idle": "The call ended because it went quiet. Thank you for calling Tomdum!",
+    "turn_limit": "Thank you for calling Tomdum!", "goodbye": "Thank you for calling Tomdum!",
+}
+
+
+async def stt(client: httpx.AsyncClient, pcm: bytes, lang: str) -> str:
+    r = await client.post(f"{ELEVEN}/speech-to-text", headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]},
+                          data={"model_id": os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v2"),
+                                "file_format": "pcm_s16le_16", "language_code": lang},
+                          files={"file": ("speech.pcm", pcm, "application/octet-stream")}, timeout=30)
+    if r.status_code >= 400:
+        raise RuntimeError(f"ElevenLabs STT error {r.status_code}: {r.text[:200]}")
+    return r.json().get("text", "").strip()
+
+
+async def tts(client: httpx.AsyncClient, text: str, lang: str):
+    """Yield 16-bit 24 kHz PCM pieces as ElevenLabs makes them."""
+    for attempt in range(2):
+        req = client.build_request(
+            "POST", f"{ELEVEN}/text-to-speech/{os.environ['ELEVENLABS_VOICE_ID']}/stream",
+            params={"output_format": f"pcm_{OUT_RATE}"}, headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]},
+            json={"text": text, "model_id": TTS_MODEL["model"], "language_code": lang},
+            timeout=httpx.Timeout(20, connect=5))
+        r = await client.send(req, stream=True)
+        if r.status_code in (400, 422) and attempt == 0 and TTS_MODEL["model"] != "eleven_v3":
+            await r.aclose()
+            TTS_MODEL["model"] = "eleven_v3"  # chosen model refused: same fallback as the phone agent
+            continue
+        if r.status_code >= 400:
+            body = await r.aread()
+            raise RuntimeError(f"ElevenLabs TTS error {r.status_code}: {body[:200]!r}")
+        leftover = b""
+        async for chunk in r.aiter_bytes(4800):
+            chunk = leftover + chunk
+            cut = len(chunk) - len(chunk) % 2
+            leftover = chunk[cut:]
+            if cut:
+                yield chunk[:cut]
+        return
+
+
+class Call:
+    """One browser voice call. Half-duplex: Puja listens, thinks, speaks; the widget mutes the mic while she
+    speaks and sends {"type": "listening"} when her audio has finished playing."""
+
+    def __init__(self, ws: WebSocket, sid: str, lang: str, max_seconds: int, idle_seconds: int):
+        self.ws, self.sid, self.lang = ws, sid, lang
+        self.max_seconds, self.idle_seconds = max_seconds, idle_seconds
+        self.history = [{"role": "system", "content": puja_web.system_prompt("voice", lang)},
+                        {"role": "assistant", "content": puja_web.GREETING["voice"][lang]}]
+        self.session = {"id": sid, "ip": "", "saves": 0}
+        self.start = time.time()
+        self.last_speech = time.time()
+        self.state = "speaking"
+        self.turns = 0
+        self.client = httpx.AsyncClient()
+        self.pending = {}  # usage not yet reported to the website
+        self.stop = None   # (reason, message) when the website says the call must end
+        self.threshold = float(os.environ.get("VOICE_MIN_LEVEL", "0.02"))
+        self.end_silence = float(os.environ.get("END_OF_TURN_SILENCE", "0.7"))
+
+    def count(self, **kw):
+        for k, v in kw.items():
+            self.pending[k] = self.pending.get(k, 0) + v
+
+    async def report(self, end: str | None = None):
+        """Send usage to apps/api; it answers whether the call may continue."""
+        body = {"session": self.sid, **self.pending}
+        if end:
+            body.update(end=end, call_seconds=round(time.time() - self.start, 1))
+        self.pending = {}
+        try:
+            r = await self.client.post(f"{SITE_API}/support/internal/usage", json=body, timeout=5,
+                                       headers={"X-Internal-Key": INTERNAL_KEY})
+            data = r.json()
+            if r.status_code >= 400 or not data.get("continue", False):
+                self.stop = (data.get("reason") or "stopped", data.get("message") or "")
+        except (httpx.HTTPError, ValueError) as e:
+            print(f"[usage report failed] {e}")  # keep the call going; apps/api still cuts it at the time limit
+
+    async def send(self, **msg):
+        await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+
+    async def set_state(self, state):
+        self.state = state
+        await self.send(type="state", state=state)
+
+    async def say(self, sentences: "asyncio.Queue"):
+        """Speak sentences from the queue as they arrive (None ends the turn)."""
+        chars, first = 0, True
+        while True:
+            s = await sentences.get()
+            if s is None:
+                break
+            await self.send(type="transcript", role="assistant", text=s, append=not first)  # captions
+            first = False
+            spoken = puja_web.tomdum.for_voice(s, self.lang)
+            chars += len(spoken)
+            async for pcm in tts(self.client, spoken, self.lang):
+                await self.ws.send_bytes(pcm)
+        self.count(tts_chars=chars)
+        await self.send(type="speech_end")
+
+    async def greet(self):
+        await self.set_state("speaking")
+        text = puja_web.GREETING["voice"][self.lang]
+        await self.send(type="transcript", role="assistant", text=text)
+        key = f"{self.lang}:{os.environ.get('ELEVENLABS_VOICE_ID')}"
+        if key not in GREETING_AUDIO:
+            spoken = puja_web.tomdum.for_voice(text, self.lang)
+            GREETING_AUDIO[key] = b"".join([p async for p in tts(self.client, spoken, self.lang)])
+            self.count(tts_chars=len(spoken))
+        audio = GREETING_AUDIO[key]
+        for i in range(0, len(audio), 9600):
+            await self.ws.send_bytes(audio[i:i + 9600])
+        await self.send(type="speech_end")
+
+    async def answer(self, pcm: bytes) -> bool:
+        """One turn. Returns True when the call should end."""
+        await self.set_state("thinking")
+        text = await stt(self.client, pcm, self.lang)
+        self.count(stt_seconds=round(len(pcm) / 2 / IN_RATE, 2))
+        text = puja_web.tomdum.fix_heard(text)
+        if len(text.strip()) < 2:
+            await self.set_state("listening")
+            return False
+        await self.send(type="transcript", role="user", text=text)
+        self.history.append({"role": "user", "content": text[:MAX_CHARS]})
+        self.turns += 1
+
+        loop = asyncio.get_running_loop()
+        sentences: asyncio.Queue = asyncio.Queue()
+        turn = puja_web.Turn(self.session, "voice")
+        turn.on_cards = lambda cards: asyncio.run_coroutine_threadsafe(self.send(type="cards", cards=cards), loop)
+        await self.set_state("speaking")
+        speaker = asyncio.create_task(self.say(sentences))
+
+        def think():
+            try:
+                return turn.reply(self.history, on_sentence=lambda s: loop.call_soon_threadsafe(sentences.put_nowait, s))
+            finally:
+                loop.call_soon_threadsafe(sentences.put_nowait, None)
+
+        try:
+            _, off, used = await asyncio.to_thread(think)
+        except BaseException as e:  # noqa: BLE001  every brain failed: apologise instead of going silent
+            print(f"[voice error] {e}")
+            await speaker
+            await self.send(type="error", message=ERROR)
+            return True
+        await speaker
+        self.count(input_tokens=used["input_tokens"], output_tokens=used["output_tokens"],
+                   requests=used["requests"], off_topic=int(off), messages=1)
+        self.history = puja_web.trim(self.history)
+        await self.report()
+        return turn.ended or self.stop is not None
+
+    async def run(self) -> str:
+        await self.greet()
+        await self.report()
+        buf, voiced, quiet, noise = bytearray(), 0.0, 0.0, 0.005
+        frame_bytes = int(IN_RATE * FRAME) * 2
+        pending = b""
+        while True:
+            if self.stop:
+                return self.stop[0]
+            if time.time() - self.start > self.max_seconds:
+                return "time_limit"
+            if self.state == "listening" and time.time() - self.last_speech > self.idle_seconds:
+                return "idle"
+            if self.turns >= 25:
+                return "turn_limit"
+            try:
+                msg = await asyncio.wait_for(self.ws.receive(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            if msg["type"] == "websocket.disconnect":
+                return "hangup"
+            if msg.get("text"):
+                data = json.loads(msg["text"])
+                if data.get("type") == "hangup":
+                    return "hangup"
+                if data.get("type") == "listening" and self.state == "speaking":
+                    self.last_speech = time.time()
+                    buf, voiced, quiet, pending = bytearray(), 0.0, 0.0, b""
+                    await self.set_state("listening")
+                continue
+            if self.state != "listening" or not msg.get("bytes"):
+                continue  # half-duplex: audio that arrives while Puja is thinking or speaking is dropped
+            pending += msg["bytes"]
+            while len(pending) >= frame_bytes:
+                frame, pending = pending[:frame_bytes], pending[frame_bytes:]
+                level = float(np.sqrt(np.mean((np.frombuffer(frame, "<i2").astype(np.float32) / 32768) ** 2)))
+                talking = level > max(self.threshold, noise * 3)
+                if not voiced and not talking:
+                    noise = 0.95 * noise + 0.05 * level  # learn the room's background noise
+                    buf = (buf + frame)[-frame_bytes * 15:]  # keep 0.3 s before speech starts
+                    continue
+                buf += frame
+                voiced += FRAME if talking else 0
+                quiet = 0.0 if talking else quiet + FRAME
+                too_long = len(buf) / 2 / IN_RATE > 15
+                if (quiet >= self.end_silence or too_long) and voiced >= 0.25:
+                    self.last_speech = time.time()
+                    utterance, buf, voiced, quiet, pending = bytes(buf), bytearray(), 0.0, 0.0, b""
+                    if await self.answer(utterance):
+                        await asyncio.sleep(0.2)
+                        return self.stop[0] if self.stop else "goodbye"
+                    break
+                if quiet >= self.end_silence:  # a click or a cough, not speech
+                    buf, voiced, quiet = bytearray(), 0.0, 0.0
+
+
+@app.websocket("/internal/voice")
+async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds: int = 300, idle_seconds: int = 45):
+    if not key_ok(ws.headers.get("x-internal-key")) or lang not in ("en", "ne") or not session:
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    if not (os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")):
+        await ws.send_text(json.dumps({"type": "end", "reason": "voice_off", "message": "Voice calls aren't set up yet."}))
+        await ws.close()
+        return
+    call = Call(ws, session, lang, min(max_seconds, 900), min(idle_seconds, 300))
+    reason = "error"
+    try:
+        reason = await call.run()
+        if reason != "hangup":
+            message = call.stop[1] if call.stop else GOODBYES.get(reason, "")
+            await call.send(type="end", reason=reason, message=message)
+    except WebSocketDisconnect:
+        reason = "hangup"
+    except Exception as e:  # noqa: BLE001
+        print(f"[voice call error] {e}")
+        try:
+            await call.send(type="end", reason="error", message=ERROR)
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        await call.report(end=reason)
+        await call.client.aclose()
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.on_event("startup")
+async def warn():
+    if not INTERNAL_KEY:
+        print("WARNING: no SUPPORT_INTERNAL_KEY in .env; the website can't reach Puja until it's set.")
+    if not os.environ.get("GEMINI_API_KEY"):
+        print("WARNING: no GEMINI_API_KEY in .env; only the laptop brain (if any) can answer.")

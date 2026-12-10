@@ -1,0 +1,4 @@
+.env
+.venv/
+status_events.jsonl
+__pycache__/

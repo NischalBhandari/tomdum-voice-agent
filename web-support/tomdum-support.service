@@ -1,0 +1,15 @@
+# Copy to /etc/systemd/system/tomdum-support.service (README step 3).
+# Change User if the folder belongs to someone else.
+[Unit]
+Description=Puja brain for the tomdum.com support widget (private, localhost only)
+After=network.target tomdum-search.service
+
+[Service]
+User=REPLACE_WITH_YOUR_USER
+WorkingDirectory=/var/www/tomdum-voice-agent/web-support
+# 127.0.0.1 only: the website's API (apps/api) is the only thing that may talk to it.
+ExecStart=/var/www/tomdum-voice-agent/web-support/.venv/bin/uvicorn support_api:app --host 127.0.0.1 --port 8102
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

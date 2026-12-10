@@ -1,6 +1,6 @@
 # tomdum-voice-agent
 
-An AI phone agent, "Ravi", for [Tomdum](https://tomdum.com), a Kathmandu business directory. Ravi is Tomdum's receptionist for incoming calls and its marketing officer for outgoing ones. He calls businesses listed on Tomdum in Nepali, learns about them, explains why a free Tomdum page helps them reach customers even without a website, and onboards them. Calls go through an ordinary Android phone and SIM instead of a paid telephony service.
+An AI phone agent, "Puja", for [Tomdum](https://tomdum.com), a Kathmandu business directory. Puja is Tomdum's receptionist for incoming calls and its marketing officer for outgoing ones. She calls businesses listed on Tomdum in Nepali, learns about them, explains why a free Tomdum page helps them reach customers even without a website, and onboards them. Calls go through an ordinary Android phone and SIM instead of a paid telephony service.
 
 ## How it works
 
@@ -19,8 +19,8 @@ An AI phone agent, "Ravi", for [Tomdum](https://tomdum.com), a Kathmandu busines
 
 - **Phone bridge:** the Galaxy J2 stays plugged into the home server. The server dials, answers and hangs up, and moves call audio in and out of the phone.
 - **Brain, ears and voice:** Gemini, plus ElevenLabs speech-to-text and voice, all reached over the internet, so the whole agent can run on the server. Local options (Ollama and Whisper on the laptop GPU, Kokoro voice) remain as fallbacks.
-- **What Ravi knows:** a knowledge base about Tomdum, a call script, and a per-business "call brief" from the site's database (claimed or not, what the page is missing, reviews, nearby competition).
-- **What Ravi does:** saves onboarding details, texts claim and listing links, books callbacks, finds businesses for customers, and keeps a do-not-call list.
+- **What Puja knows:** a knowledge base about Tomdum, a call script, and a per-business "call brief" from the site's database (claimed or not, what the page is missing, reviews, nearby competition).
+- **What Puja does:** saves onboarding details, texts claim and listing links, books callbacks, finds businesses for customers, and keeps a do-not-call list.
 
 Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 
@@ -30,8 +30,9 @@ Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 | --- | --- | --- |
 | [`bench-test/wired/`](bench-test/wired/) | Phase 0 bench test with a TRRS splitter cable into the server's audio jacks, plus ADB call control | Ubuntu server |
 | [`bench-test/bluetooth/`](bench-test/bluetooth/) | Phase 0 bench test with no cables: the server pairs with the phone as a Bluetooth hands-free kit (oFono + PulseAudio) | Ubuntu server |
-| [`laptop-voice-test/`](laptop-voice-test/) | The agent, Ravi: knowledge base, call script, tools, and the call loop. For now you talk to him through a mic and speakers | Laptop now, server later |
-| [`call-brief/`](call-brief/) | Read-only API: everything the database knows about one business before Ravi calls it, plus a list of whom to call | Ubuntu server |
+| [`laptop-voice-test/`](laptop-voice-test/) | The agent, Puja: knowledge base, call script, tools, and the call loop. For now you talk to her through a mic and speakers | Laptop now, server later |
+| [`call-brief/`](call-brief/) | Read-only API: everything the database knows about one business before Puja calls it, plus a list of whom to call | Ubuntu server |
+| [`web-support/`](web-support/) | Puja's private brain for the tomdum.com chat and voice widget. The widget, reCAPTCHA, limits and usage tracking live in the TomDum.com repo (apps/web, apps/api) | Ubuntu server |
 | [`vector-search/`](vector-search/) | Semantic search over Tomdum listings: pgvector + Ollama bge-m3 + a small LAN API the agent calls | Ubuntu server |
 
 Each folder has its own README with setup and run steps.
@@ -39,7 +40,7 @@ Each folder has its own README with setup and run steps.
 ## Roadmap
 
 1. **Phase 0, phone bridge:** prove the server can place and answer calls through the phone with clear audio both ways. No AI yet.
-2. **Simulated calls (now):** the full conversation with Ravi through a mic and speakers, in Nepali with Gemini and ElevenLabs.
+2. **Simulated calls (now):** the full conversation with Puja through a mic and speakers, in Nepali with Gemini and ElevenLabs.
 3. **Phase 1, real calls:** move the agent to the server and connect it to the phone bridge.
 4. **Phase 2, outbound campaigns:** call lists from the database, always with the AI disclosure and the do-not-call list.
 

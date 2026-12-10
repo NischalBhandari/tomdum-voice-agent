@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomdum status</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #ffffff; --ink: #0b0b0b; --muted: #5e5e5e; --line: #e7e7e7; --empty: #ececec;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111111; --card: #191919; --ink: #f2f2f2; --muted: #a3a3a3; --line: #303030; --empty: #2a2a2a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+  .plan { background: var(--card); border: 1px solid var(--line); border-left-width: 6px; border-radius: 10px; padding: 14px 16px; margin-bottom: 22px; }
+  .plan.ok { border-left-color: var(--good); } .plan.degraded { border-left-color: var(--warning); } .plan.down { border-left-color: var(--critical); }
+  .plan b { display: inline-block; min-width: 120px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 8px; }
+  .row { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px;
+         display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .name { font-weight: 600; }
+  .detail { color: var(--muted); font-size: 13.5px; grid-column: 1 / -1; }
+  .badge { font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .up .dot { background: var(--good); } .degraded .dot { background: var(--warning); } .down .dot { background: var(--critical); }
+  .unknown .dot { background: var(--empty); }
+  .strip { grid-column: 1 / -1; display: flex; gap: 2px; align-items: center; margin-top: 4px; }
+  .cell { flex: 1; height: 14px; border-radius: 2px; background: var(--empty); min-width: 3px; }
+  .cell.up { background: var(--good); } .cell.degraded { background: var(--warning); } .cell.down { background: var(--critical); }
+  .pct { font-size: 12px; color: var(--muted); margin-left: 8px; white-space: nowrap; width: 92px; text-align: right; }
+  .reports .row { grid-template-columns: 1fr; }
+  code { font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tomdum status</h1>
+  <div class="sub" id="sub">Loading…</div>
+  <div class="plan" id="plan"></div>
+  <div id="groups"></div>
+  <h2>What Puja's programs report</h2>
+  <div class="reports" id="reports"></div>
+</main>
+<script>
+const LABEL = { up: "✓ Up", degraded: "! Degraded", down: "✕ Down", unknown: "… Checking" };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function strip(u) {
+  if (!u || !u.cells || !u.cells.length) return "";
+  const now = Date.now();
+  const cells = u.cells.map((s, i) => {
+    const from = new Date(now - (48 - i) * 1800e3), to = new Date(now - (47 - i) * 1800e3);
+    const t = d => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return `<span class="cell ${s || ""}" title="${t(from)}–${t(to)}: ${s ? LABEL[s] : "no data"}"></span>`;
+  }).join("");
+  return `<div class="strip" aria-label="last 24 hours">${cells}<span class="pct">${u.pct ?? "–"}% up, 24 h</span></div>`;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("status", { cache: "no-store" });
+    const d = await r.json();
+    const p = d.plan;
+    document.getElementById("plan").className = "plan " + p.level;
+    document.getElementById("plan").innerHTML =
+      `<div><b>Brain</b>${esc(p.brain)}</div><div><b>Ears &amp; voice</b>${esc(p.ears_and_voice)}</div>`;
+    const groups = {};
+    d.checks.forEach(c => (groups[c.group] = groups[c.group] || []).push(c));
+    document.getElementById("groups").innerHTML = Object.entries(groups).map(([g, list]) =>
+      `<h2>${esc(g)}</h2>` + list.map(c => `
+        <div class="row ${c.state}">
+          <div class="name">${esc(c.what)}</div>
+          <div class="badge"><span class="dot"></span>${LABEL[c.state] || c.state}${c.latency_ms != null ? ` · ${c.latency_ms} ms` : ""}</div>
+          <div class="detail">${esc(c.detail)}</div>
+          ${strip(c.uptime_24h)}
+        </div>`).join("")).join("");
+    document.getElementById("reports").innerHTML = d.reports.length ? d.reports.map(r => `
+        <div class="row"><div><span class="name">${esc(r.source)}</span>
+        <span class="detail"> · ${r.seconds_ago < 120 ? r.seconds_ago + " s ago" : Math.round(r.seconds_ago / 60) + " min ago"}</span></div>
+        <div class="detail">${Object.entries(r).filter(([k]) => !["source", "seconds_ago", "received"].includes(k))
+          .map(([k, v]) => `${esc(k)}: <code>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</code>`).join(" · ")}</div></div>`).join("")
+      : `<div class="row"><div class="detail">Nothing yet. The phone agent reports here after each turn when STATUS_URL is set in its .env.</div></div>`;
+    document.getElementById("sub").textContent =
+      `Checked ${new Date(d.time * 1000).toLocaleTimeString()} · refreshes every 15 s · hover the bars for the time`;
+  } catch (e) {
+    document.getElementById("sub").textContent = "Can't reach the status service: " + e;
+  }
+}
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
