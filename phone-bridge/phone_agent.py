@@ -10,6 +10,7 @@ call_script.toml, knowledge/ and the tools work the same here.
     python phone_agent.py --check                    # phone, sound devices and keys, no call
     python phone_agent.py --watch                    # print the phone's call state; ring it to see detection
     python phone_agent.py --levels                   # input level on the line, to set SPEECH_THRESHOLD
+    python phone_agent.py --line-test                # answer one call, tone + record + playback, no AI
     python phone_agent.py --serve --once             # answer ONE incoming call, then exit (first test)
     python phone_agent.py --serve                    # answer every call; what the systemd service runs
     python phone_agent.py --outbound "Glow Salon"    # call one listed business (queued if the service runs)
@@ -244,6 +245,45 @@ def precise_name(precise):
     return PRECISE.get(precise, "?")
 
 
+def line_test(args):
+    """Answer one incoming call and test the sound both ways, with no AI (like the bench test)."""
+    import numpy as np
+    phone = Phone()
+    print(f"Phone: {phone.check()}\nCall the J2 now ...")
+    while phone.read()["state"] != RINGING:
+        time.sleep(0.3)
+    time.sleep(args.ring_delay)
+    for k in os.environ.get("ANSWER_KEYS", "KEYCODE_CALL,KEYCODE_HEADSETHOOK").split(","):
+        phone.key(k.strip())
+        if phone._wait_for(IN_CALL, 3):
+            log(f"Answered with {k.strip()}.")
+            break
+        log(f"{k.strip()} did not answer.")
+    else:
+        raise SystemExit("Could not answer.")
+    try:
+        r = phone.read()
+        log(f"In call: precise={r['precise']} telecom={r['telecom']}")
+        time.sleep(1)
+        t = np.arange(2 * 24000) / 24000
+        log("Playing a 2 second tone at 24 kHz (Puja's voice path). Listen on your mobile.")
+        speech.play((0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), 24000)
+        log("Now talk on your mobile for 6 seconds ...")
+        stream, rate, ch = speech.open_stream("input", speech.RATE)
+        with stream:
+            rec, _ = stream.read(int(rate * 6))
+        mono = rec[:, 0]
+        quiet = float(np.sqrt(np.mean(mono[: int(rate * 0.5)] ** 2)))
+        level = float(np.sqrt(np.mean(mono ** 2)))
+        log(f"Recorded at {rate} Hz: peak {float(np.abs(mono).max()):.3f}, average level {level:.4f} "
+            f"(SPEECH_THRESHOLD is {args.threshold}). Peak under 0.02 = no sound came in.")
+        log("Playing your recording back into the call.")
+        speech.play(mono, rate)
+    finally:
+        phone.hang_up()
+        log("Hung up.")
+
+
 def check(args, lang: str):
     ok = True
     try:
@@ -275,6 +315,8 @@ def main():
     p.add_argument("--check", action="store_true", help="check the phone, sound devices and API keys")
     p.add_argument("--watch", action="store_true", help="print the phone's call state as it changes")
     p.add_argument("--levels", action="store_true", help="print the line input level for 20 s")
+    p.add_argument("--line-test", action="store_true",
+                   help="answer one incoming call, play a tone, record you, play it back (no AI)")
     p.add_argument("--list-devices", action="store_true", help="list sound devices")
     p.add_argument("--ring-delay", type=float, default=float(os.environ.get("RING_DELAY", "2")),
                    help="seconds to let an incoming call ring before answering (default 2)")
@@ -292,6 +334,8 @@ def main():
         return
     if args.watch:
         return watch(3600)
+    if args.line_test:
+        return line_test(args)
     if args.levels:
         print("Stay quiet for a few seconds, then talk on the call. Set SPEECH_THRESHOLD in .env\n"
               "between the quiet level and the talking level (about 3x the quiet level).")
