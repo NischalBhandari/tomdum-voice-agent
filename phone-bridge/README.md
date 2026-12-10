@@ -1,0 +1,123 @@
+# Phone bridge: Puja on real phone calls
+
+The home server answers and places calls through the Samsung Galaxy J2, and Puja talks on them. This is the same Puja as in `laptop-voice-test/` (same call script, knowledge base and tools). Only the mic and speakers are swapped for the phone line, and ADB picks up, dials and hangs up.
+
+```
+Caller ──(mobile network)──> Galaxy J2 ── TRRS splitter ──┬─ headphone ──> server mic-in (pink)   caller's voice -> Puja's ears
+                                │                         └─ mic <──────── server line-out (green) Puja's voice -> caller
+                                └── micro-USB (ADB): ringing? who? answer, dial, hang up
+```
+
+| File | What it does |
+| --- | --- |
+| `phone.py` | ADB control: reads the call state and caller number, answers, dials, hangs up, and tells when an outgoing call is picked up |
+| `phone_agent.py` | The service: waits for calls and runs Puja's conversation over the cable audio. Also `--outbound`, `--check`, `--watch`, `--levels` |
+| `tomdum-phone.service` | systemd unit, so Puja answers calls around the clock and restarts by herself |
+| `.env.example` | Keys and phone settings. Copy to `.env` |
+
+Sound devices are set in `.env` (`AUDIO_IN`, `AUDIO_OUT`). If a device can't run at the rate Puja uses (16 kHz ears, 24 kHz voice), it is opened at its own rate (44.1 or 48 kHz) and the audio is resampled. Stereo-only devices are handled too.
+
+## Rules for outgoing calls
+
+Puja only calls businesses that are listed on Tomdum (looked up through the call-brief API), never one on the do-not-call list, only within `CALL_HOURS` (default 10 to 18), and not the same business twice within `RECALL_DAYS` (default 7). Her opening line always says she is Tomdum's AI assistant. If someone asks not to be called, she adds them to the do-not-call list. Every attempt is logged to `laptop-voice-test/outbound_calls.jsonl`.
+
+## Setup on the server, step by step
+
+Run these on the server as `nischal`. The bench test already installed adb and the sound packages and set the mixer levels, so this is only the new part.
+
+**1. Get the code.** On the laptop, commit and push as usual. Then on the server:
+
+```
+cd /var/www/tomdum-voice-agent
+git pull
+cd phone-bridge
+```
+
+**2. Make the Python environment** (its own `.venv`, like the other folders):
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+**3. Add the keys and settings.**
+
+```
+cp .env.example .env
+nano .env
+```
+
+Paste `GEMINI_API_KEY`, `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` from your laptop's `laptop-voice-test/.env`. The phone settings are already filled in for your J2 and `sysdefault`. Save with Ctrl+O, Enter, then Ctrl+X.
+
+**4. Check everything without a call.**
+
+```
+.venv/bin/python phone_agent.py --check
+```
+
+You want to see the phone (SM-J2..., serial 76bacc69), `Sound input: OK`, `Sound output: OK`, and OK for Gemini and ElevenLabs. If the sound devices fail, run `.venv/bin/python phone_agent.py --list-devices` and put the right number in `AUDIO_IN` / `AUDIO_OUT` (6 worked in the bench test).
+
+**5. Check that the server sees a call coming in.**
+
+```
+.venv/bin/python phone_agent.py --watch
+```
+
+Call the J2 from your mobile. A line with `state=ringing` and your number should appear. Hang up on your mobile, and it goes back to `state=idle`. Press Ctrl+C to stop.
+
+## First test: call the J2 and Puja answers
+
+```
+.venv/bin/python phone_agent.py --serve --once
+```
+
+Wait for `Puja is ready. Waiting for calls.`, then call the J2 from your mobile. After about 2 seconds of ringing, Puja picks up and greets you in Nepali. Talk to her as a customer would, for example ask for a good momo place in Baneshwor, then say goodbye. She hangs up, the transcript is saved in `laptop-voice-test/calls/`, and the program exits.
+
+The screen shows what Puja heard (`Caller: ...`), what she said, and how long each turn took.
+
+If something is off:
+
+| What happens | Fix |
+| --- | --- |
+| It rings but Puja never answers | Look for `Could not answer` in the output. Make sure the J2's screen is on (Developer options, Stay awake). Then try `ANSWER_KEYS=KEYCODE_HEADSETHOOK` in `.env` |
+| Puja answers but doesn't react when you talk | Her ears are not hearing you. Run `--levels` (below) and lower `SPEECH_THRESHOLD`, or set `AUDIO_IN_GAIN=2` |
+| Puja keeps saying "हजुर" or answers when nobody spoke | The line noise is above the threshold. Run `--levels` and raise `SPEECH_THRESHOLD` |
+| You hear Puja distorted or too loud | Lower the green jack's volume in `alsamixer`, or set `AUDIO_OUT_GAIN=0.5` |
+| Puja cuts you off mid-sentence | Set `END_OF_TURN_SILENCE=0.8` |
+| You hear a hum | Use the ground loop isolator from the bench test list |
+
+**Setting the speech threshold.** Run `.venv/bin/python phone_agent.py --levels` while you're on a call with the J2 (answer it by hand, or run it during a test call). Stay quiet for a few seconds, then talk. Set `SPEECH_THRESHOLD` in `.env` to about three times the quiet level, and below the talking level.
+
+## Run it as a service
+
+When the first test works, let Puja answer all the time:
+
+```
+sudo cp tomdum-phone.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now tomdum-phone
+systemctl status tomdum-phone          # should say active (running)
+journalctl -u tomdum-phone -f          # live log of every call; Ctrl+C to stop watching
+```
+
+After a `git pull` with changes: `sudo systemctl restart tomdum-phone`. To use the phone for something else (a bench test, `--watch`), stop it first with `sudo systemctl stop tomdum-phone`.
+
+## Outgoing calls
+
+These need the call-brief API (`call-brief/`) running on the server, because that is where Puja gets each business's phone number and details. Set it up from its README first.
+
+```
+cd /var/www/tomdum-voice-agent/laptop-voice-test && ../phone-bridge/.venv/bin/python agent.py --targets --area Baneshwor
+cd ../phone-bridge
+.venv/bin/python phone_agent.py --outbound "<exact name or id>"
+```
+
+`--targets` lists businesses worth calling. `--outbound` shows the call brief and asks you to type `yes` before dialing. If the service is running, the call is queued and the service dials as soon as the line is free (watch it with `journalctl -u tomdum-phone -f`). For a first outbound test, pick a business whose owner you know, or your own listing.
+
+Android says "in a call" as soon as it starts dialing, so Puja checks the phone's detailed call state to know when they really pick up. Run `--watch` and dial out from the J2 by hand once: if you see `precise=3 (dialing)` change to `precise=1 (active)` when the other side answers, this works. If it shows `precise=not reported` and `telecom=-`, Puja instead waits for the other side to say hello, which a caller tune can confuse. Tell me what `--watch` shows and I'll adjust.
+
+## Notes
+
+- One program drives the phone at a time. `--serve` holds a lock, and `--outbound` hands its call to the running service.
+- Caller numbers are saved with each call log, so Puja's "send link" tool knows whom to text. Texts are still simulated (`sms_outbox.jsonl`).
+- The server has no local Whisper (too little RAM), so if ElevenLabs is down, Puja can't hear. The backup voice (Piper) and the backup brain (laptop Ollama) still work.

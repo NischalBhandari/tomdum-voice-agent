@@ -1,0 +1,19 @@
+# Puja on the phone: answers calls on the Galaxy J2 and places queued outbound calls.
+# Copy to /etc/systemd/system/tomdum-phone.service (see README). Change User and the path if needed.
+[Unit]
+Description=Tomdum phone agent Puja (answers calls on the Galaxy J2)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=nischal
+SupplementaryGroups=audio plugdev
+WorkingDirectory=/var/www/tomdum-voice-agent/phone-bridge
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=-/usr/bin/adb start-server
+ExecStart=/var/www/tomdum-voice-agent/phone-bridge/.venv/bin/python phone_agent.py --serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

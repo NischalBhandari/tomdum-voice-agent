@@ -57,7 +57,8 @@ def load_env(path: Path = HERE / ".env") -> None:
             ENV_SOURCE[k] = ".env"
 
 
-load_env()  # before importing modules that read settings
+# The phone service (phone-bridge/phone_agent.py) points PUJA_ENV at its own .env.
+load_env(Path(os.environ.get("PUJA_ENV") or HERE / ".env"))  # before importing modules that read settings
 
 import numpy as np  # noqa: E402
 
@@ -106,6 +107,7 @@ def save_log(kind: str, messages: list, started: float, lang: str):
     path = log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
     path.write_text(json.dumps({"type": kind, "language": lang, "business": tomdum.CURRENT_CALL.get("business"),
                                 "business_id": tomdum.CURRENT_CALL.get("business_id"),
+                                "number": tomdum.CURRENT_CALL.get("phone"),
                                 "seconds": round(time.time() - started), "transcript": turns},
                                ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"Call log saved to {path}")
@@ -220,18 +222,12 @@ def pick_language(args) -> str:
     return lang
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--outbound", metavar="BUSINESS", help="simulate a marketing call to this business (name or id)")
-    p.add_argument("--targets", action="store_true", help="list businesses worth calling, then exit")
-    p.add_argument("--check-keys", action="store_true", help="test the Gemini and ElevenLabs keys, then exit")
-    p.add_argument("--try-names", action="store_true",
-                   help="say the brand name in each spelling from call_script.toml, to pick the best one")
-    p.add_argument("--area", default="", help="with --targets: only this area")
-    p.add_argument("--category", default="", help="with --targets: only this category")
-    p.add_argument("--include-claimed", action="store_true", help="with --targets: include claimed businesses")
-    p.add_argument("--limit", type=int, default=20, help="with --targets: how many")
-    p.add_argument("--text", action="store_true", help="type instead of speaking")
+class CallEnded(Exception):
+    """The other side of a phone call hung up."""
+
+
+def add_voice_args(p: argparse.ArgumentParser):
+    """Options shared by the laptop test (this file) and the phone service (phone-bridge/phone_agent.py)."""
     p.add_argument("--lang", choices=["en", "ne"], help="language (default from call_script.toml)")
     p.add_argument("--llm", choices=["auto", "ollama", "gemini", "openai"], default=os.environ.get("LLM", "auto"),
                    help="the brain. auto (default) = Gemini, switching to the laptop's Ollama if Gemini fails "
@@ -248,25 +244,15 @@ def main():
     p.add_argument("--voice", default="am_michael", help="Kokoro voice, e.g. am_michael, am_adam, af_heart")
     p.add_argument("--voice-quality", choices=["int8", "full"], default="int8", help="Kokoro model size")
     p.add_argument("--speed", type=float, default=1.0, help="speaking speed")
-    p.add_argument("--threshold", type=float, default=0.015, help="mic level that counts as speech")
+    p.add_argument("--threshold", type=float, default=float(os.environ.get("SPEECH_THRESHOLD", "0.015")),
+                   help="input level that counts as speech (default 0.015, or SPEECH_THRESHOLD in .env)")
     p.add_argument("--silence", type=float, default=float(os.environ.get("END_OF_TURN_SILENCE", "0.5")),
                    help="seconds of silence that mean you finished talking (default 0.5)")
     p.add_argument("--no-ack", action="store_true", help="don't say the short 'हजुर' right after you stop talking")
-    p.add_argument("--check-local-speech", action="store_true",
-                   help="compare the laptop's own Nepali voices (Piper, MMS) and ears (Whisper) with ElevenLabs")
-    p.add_argument("--record", action="store_true", help="with --check-local-speech: also test with your own voice")
-    p.add_argument("--check-voice", action="store_true",
-                   help="compare ElevenLabs voice models: delay before the first sound, and how they sound")
-    args = p.parse_args()
 
-    if args.targets:
-        return show_targets(args)
-    if args.check_keys:
-        return check_keys()
-    if args.check_local_speech:
-        import check_local_speech
-        return check_local_speech.main(args.record)
 
+def resolve_auto(args):
+    """Turn --stt/--tts/--llm 'auto' into a concrete choice from the keys in .env."""
     eleven = bool(os.environ.get("ELEVENLABS_API_KEY"))
     if args.stt == "auto":
         args.stt = "elevenlabs" if eleven else "whisper"
@@ -276,53 +262,59 @@ def main():
         print("No GEMINI_API_KEY in .env yet, so using the local Ollama model for now.")
         args.llm = "ollama"
 
-    lang = pick_language(args)
-    if args.try_names:
-        return try_names(args, lang)
-    if args.check_voice:
-        return check_voice(lang)
-    kind = "outbound" if args.outbound else "inbound"
-    brief = None
-    if args.outbound:
-        brief = tomdum.get_brief(args.outbound)
-        if tomdum.on_do_not_call(brief):
-            raise SystemExit(f"{brief['name']} is on the do-not-call list. Not calling.")
-        tomdum.CURRENT_CALL.update(business_id=brief.get("id"), business=brief["name"],
-                                   phone=brief.get("phone"), url=brief.get("url"))
-        print(f"Call brief from {brief.get('source')}:")
-        for point in brief.get("talking_points", []):
-            print(f"  - {point}")
 
+def make_parts(args, lang):
+    """The brain, ears and voice. Made once; a phone service reuses them for every call."""
     llm = make_llm(args.llm, tomdum.TOOLS, tomdum.run_tool, args.model, args.llm_url, args.ctx)
     llm.warm_up()
     stt = None if args.text else make_stt(args.stt, args.whisper, lang)
     voice = None if args.text else make_voice(args.tts, lang, args.voice, args.speed, args.voice_quality)
+    cfg = tomdum.lang_cfg(lang)
+    if voice and hasattr(voice, "preload"):  # short phrases ready in advance, so they play instantly
+        ack = "" if args.no_ack else cfg.get("ack", "")
+        voice.preload(*[tomdum.for_voice(x, lang) for x in
+                        (ack, cfg.get("wait_filler", ""), cfg.get("say_again", ""), cfg.get("are_you_there", ""))])
+    return llm, stt, voice
 
+
+def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> list:
+    """One whole conversation. Returns the messages.
+
+    line is the phone line when Puja is on a real call (phone-bridge/phone_agent.py), or None for the
+    laptop's mic and speakers. A line has .active(): False once the other side has hung up."""
     messages = [{"role": "system", "content": tomdum.system_prompt(kind, lang, brief)}]
     opening = tomdum.opening_line(kind, lang, brief)
     started = time.time()
+    cfg = tomdum.lang_cfg(lang)
+    ack = "" if args.no_ack else cfg.get("ack", "")
+    idle = float(getattr(args, "idle", 0) or 0) or None  # phone: seconds of silence before "are you there?"
 
     def speak(sentence):
         print(f"Puja: {sentence}")
         if voice:
             voice.say(tomdum.for_voice(sentence, lang))
 
-    cfg = tomdum.lang_cfg(lang)
-    ack = "" if args.no_ack else cfg.get("ack", "")
-    if voice and hasattr(voice, "preload"):  # short phrases ready in advance, so they play instantly
-        voice.preload(*[tomdum.for_voice(x, lang) for x in (ack, cfg.get("wait_filler", ""), cfg.get("say_again", ""))])
+    def finish_speaking():
+        if voice:
+            voice.done()
 
-    filler = tomdum.lang_cfg(lang).get("wait_filler", "")
+    filler = cfg.get("wait_filler", "")
     if filler and hasattr(llm, "on_wait"):
         llm.on_wait = lambda: speak(filler)
 
     turn = {}  # timings of the current turn
+    stop = (lambda: not line.active()) if line else None
 
-    def listen() -> str:
+    def listen(max_wait=None):
+        """What the other side said; "" if nothing understood; None if they said nothing for max_wait s."""
         if args.text:
             return tomdum.fix_heard(input("You: ").strip())
-        print("(your turn, speak now ...)")
-        audio = record_utterance(args.threshold, args.silence)
+        print("(your turn, speak now ...)" if not line else "(listening ...)")
+        audio = record_utterance(args.threshold, args.silence, stop=stop, max_wait=max_wait)
+        if line and not line.active():
+            raise CallEnded()
+        if not len(audio):
+            return None
         t0 = time.time()
         if ack and voice:
             voice.say(tomdum.for_voice(ack, lang))  # instant "हजुर" while we transcribe and think
@@ -330,25 +322,37 @@ def main():
         heard = tomdum.fix_heard(raw)
         fixed = f"   (heard '{raw}')" if raw != heard else ""
         turn["stt"] = time.time() - t0
-        print(f"You: {heard}   [stt {turn['stt']:.1f}s]{fixed}")
+        print(f"{'Caller' if line else 'You'}: {heard}   [stt {turn['stt']:.1f}s]{fixed}")
         return heard
 
+    silent = 0
     try:
         if kind == "outbound":
-            print(f"Calling {brief['name']} ... you are the owner: answer with 'Hello?'")
-            first = listen()
+            if line:
+                print(f"Waiting for {brief['name']} to say hello ...")
+            else:
+                print(f"Calling {brief['name']} ... you are the owner: answer with 'Hello?'")
+            first = listen(max_wait=float(getattr(args, "hello_wait", 0) or 0) or None)
             if first:
                 messages.append({"role": "user", "content": first})
         # The opening line is fixed (from call_script.toml): instant, and always includes the AI disclosure.
         messages.append({"role": "assistant", "content": opening})
         speak(opening)
-        if voice:
-            voice.done()
+        finish_speaking()
 
         while True:
-            heard = listen()
+            heard = listen(max_wait=idle)
+            if heard is None:  # silence on the phone line
+                silent += 1
+                if silent >= 3:
+                    print("Nobody has spoken for a while; ending the call.")
+                    break
+                speak(cfg.get("are_you_there") or cfg.get("say_again", "Hello?"))
+                finish_speaking()
+                continue
             if not heard:
                 continue
+            silent = 0
             messages.append({"role": "user", "content": heard})
             t0 = time.time()
             timing = []
@@ -369,12 +373,10 @@ def main():
                 # A slow or failed reply: apologise and let the caller say it again, instead of hanging up.
                 print(f"   [{e}]")
                 del messages[before - 1:]  # forget the unanswered turn
-                speak(tomdum.lang_cfg(lang).get("say_again", "Sorry, could you say that again?"))
-                if voice:
-                    voice.done()
+                speak(cfg.get("say_again", "Sorry, could you say that again?"))
+                finish_speaking()
                 continue
-            if voice:
-                voice.done()
+            finish_speaking()
             report_status(llm, stt, voice)
             parts, wait = [], 0.0
             if "stt" in turn:
@@ -390,13 +392,15 @@ def main():
                 wait += first_sound
             parts.append(f"=> about {wait:.1f}s from you stopping to Puja answering")
             print("   [" + " | ".join(parts) + "]")
-            if voice:
-                voice.done()
             if ended:
                 print("Call ended.")
                 break
+    except CallEnded:
+        print("The other side hung up.")
     except (KeyboardInterrupt, EOFError):
         print("\nCall hung up.")
+        if line:
+            raise  # Ctrl+C on the phone service stops the service (after the log is saved)
     except RuntimeError as e:  # e.g. a wrong API key: show the reason without a long traceback
         print(f"\nCall stopped: {e}")
         if "key" in str(e).lower():
@@ -404,6 +408,57 @@ def main():
             print("Test your keys with:  python agent.py --check-keys")
     finally:
         save_log(kind, messages, started, lang)
+    return messages
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--outbound", metavar="BUSINESS", help="simulate a marketing call to this business (name or id)")
+    p.add_argument("--targets", action="store_true", help="list businesses worth calling, then exit")
+    p.add_argument("--check-keys", action="store_true", help="test the Gemini and ElevenLabs keys, then exit")
+    p.add_argument("--try-names", action="store_true",
+                   help="say the brand name in each spelling from call_script.toml, to pick the best one")
+    p.add_argument("--area", default="", help="with --targets: only this area")
+    p.add_argument("--category", default="", help="with --targets: only this category")
+    p.add_argument("--include-claimed", action="store_true", help="with --targets: include claimed businesses")
+    p.add_argument("--limit", type=int, default=20, help="with --targets: how many")
+    p.add_argument("--text", action="store_true", help="type instead of speaking")
+    add_voice_args(p)
+    p.add_argument("--check-local-speech", action="store_true",
+                   help="compare the laptop's own Nepali voices (Piper, MMS) and ears (Whisper) with ElevenLabs")
+    p.add_argument("--record", action="store_true", help="with --check-local-speech: also test with your own voice")
+    p.add_argument("--check-voice", action="store_true",
+                   help="compare ElevenLabs voice models: delay before the first sound, and how they sound")
+    args = p.parse_args()
+
+    if args.targets:
+        return show_targets(args)
+    if args.check_keys:
+        return check_keys()
+    if args.check_local_speech:
+        import check_local_speech
+        return check_local_speech.main(args.record)
+
+    resolve_auto(args)
+    lang = pick_language(args)
+    if args.try_names:
+        return try_names(args, lang)
+    if args.check_voice:
+        return check_voice(lang)
+    kind = "outbound" if args.outbound else "inbound"
+    brief = None
+    if args.outbound:
+        brief = tomdum.get_brief(args.outbound)
+        if tomdum.on_do_not_call(brief):
+            raise SystemExit(f"{brief['name']} is on the do-not-call list. Not calling.")
+        tomdum.CURRENT_CALL.update(business_id=brief.get("id"), business=brief["name"],
+                                   phone=brief.get("phone"), url=brief.get("url"))
+        print(f"Call brief from {brief.get('source')}:")
+        for point in brief.get("talking_points", []):
+            print(f"  - {point}")
+
+    llm, stt, voice = make_parts(args, lang)
+    converse(args, kind, lang, brief, llm, stt, voice)
 
 
 if __name__ == "__main__":

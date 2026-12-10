@@ -1,0 +1,6 @@
+# The phone service. The conversation code comes from ../laptop-voice-test (no Whisper/Kokoro needed here).
+sounddevice
+numpy
+requests
+tomli; python_version < "3.11"
+piper-tts>=1.3          # local Nepali backup voice if ElevenLabs is down (optional; LOCAL_TTS=none to skip)

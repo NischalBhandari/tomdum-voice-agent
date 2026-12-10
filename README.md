@@ -30,6 +30,7 @@ Full architecture plan: https://claude.ai/artifact/1sFzFy7PC7kyLqQMCQRtHn
 | --- | --- | --- |
 | [`bench-test/wired/`](bench-test/wired/) | Phase 0 bench test with a TRRS splitter cable into the server's audio jacks, plus ADB call control | Ubuntu server |
 | [`bench-test/bluetooth/`](bench-test/bluetooth/) | Phase 0 bench test with no cables: the server pairs with the phone as a Bluetooth hands-free kit (oFono + PulseAudio) | Ubuntu server |
+| [`phone-bridge/`](phone-bridge/) | Puja on real calls: the server answers and dials through the Galaxy J2 over ADB, with the call audio on the cable. Runs as the `tomdum-phone` service | Ubuntu server |
 | [`laptop-voice-test/`](laptop-voice-test/) | The agent, Puja: knowledge base, call script, tools, and the call loop. For now you talk to her through a mic and speakers | Laptop now, server later |
 | [`call-brief/`](call-brief/) | Read-only API: everything the database knows about one business before Puja calls it, plus a list of whom to call | Ubuntu server |
 | [`web-support/`](web-support/) | Puja's private brain for the tomdum.com chat and voice widget. The widget, reCAPTCHA, limits and usage tracking live in the TomDum.com repo (apps/web, apps/api) | Ubuntu server |
@@ -40,8 +41,8 @@ Each folder has its own README with setup and run steps.
 ## Roadmap
 
 1. **Phase 0, phone bridge:** prove the server can place and answer calls through the phone with clear audio both ways. No AI yet.
-2. **Simulated calls (now):** the full conversation with Puja through a mic and speakers, in Nepali with Gemini and ElevenLabs.
-3. **Phase 1, real calls:** move the agent to the server and connect it to the phone bridge.
+2. **Simulated calls:** the full conversation with Puja through a mic and speakers, in Nepali with Gemini and ElevenLabs.
+3. **Phase 1, real calls (now):** the agent runs on the server and talks on the phone line (`phone-bridge/`).
 4. **Phase 2, outbound campaigns:** call lists from the database, always with the AI disclosure and the do-not-call list.
 
 ## Privacy

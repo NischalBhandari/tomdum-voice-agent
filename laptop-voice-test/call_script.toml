@@ -38,6 +38,8 @@ ack = "Mm-hmm."
 wait_filler = "One moment, please."
 # Said when the brain didn't answer at all, so the caller can repeat instead of the call dropping.
 say_again = "Sorry, the line broke up for a moment. Could you say that again?"
+# Said on a real phone call when the other side has been quiet for a while (IDLE_SECONDS).
+are_you_there = "Hello? Are you still there?"
 pitch_hook = "a free way for your customers to find you, call you or WhatsApp you, and see your reviews, even if you don't have a website"
 
 [ne]
@@ -54,6 +56,7 @@ outbound_opening_unnamed = "नमस्ते, म Tomdum बाट पूज�
 ack = "हजुर।"
 wait_filler = "एक छिन है।"
 say_again = "माफ गर्नुहोला, लाइन अलि कट्यो। फेरि एक पटक भनिदिनुहुन्छ?"
+are_you_there = "हेलो? हजुर, सुनिँदैछ?"
 pitch_hook = "website नभए पनि ग्राहकले तपाईंलाई सजिलै भेट्टाउन, फोन वा WhatsApp गर्न र review हेर्न सक्ने निःशुल्क तरिका"
 
 # The outbound call, step by step. The agent is given these steps in order.

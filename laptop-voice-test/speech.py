@@ -13,6 +13,11 @@ switches by itself to a local engine on this machine, then back to ElevenLabs a 
   ears   -> Whisper (LOCAL_STT_MODEL, default large-v3-turbo), loaded on first need
   mouth  -> LOCAL_TTS (default piper; or mms, kokoro, none)
 Compare how the local ones sound and how well they hear:  python agent.py --check-local-speech
+
+Sound devices: by default the computer's own mic and speakers. On the server the phone line is
+used instead: AUDIO_IN / AUDIO_OUT in .env pick the devices (a number from --list-devices, or part
+of the name, e.g. sysdefault). If a device can't run at the rate we want (16 kHz for the ears,
+24 kHz for ElevenLabs), it is opened at its own rate (44.1 or 48 kHz) and we resample.
 """
 import os
 import sys
@@ -112,24 +117,165 @@ def load_stt(size: str) -> SpeechToText:
     return SpeechToText(size)
 
 
-def record_utterance(threshold: float, silence_s: float = 0.5, max_s: float = 15) -> np.ndarray:
-    """Wait for speech, then record until a short silence."""
+# ---------------------------------------------------------------- sound devices (mic/speakers or the phone line)
+
+def _device_setting(name: str):
+    """AUDIO_IN / AUDIO_OUT from .env: a device number, part of a device name, or empty for the default."""
+    v = os.environ.get(name, "").strip()
+    if not v:
+        return None
+    return int(v) if v.isdigit() else v
+
+
+_OPENED = {}  # (kind, wanted rate) -> (rate, channels) that worked, so we only try once
+
+
+def open_stream(kind: str, want_rate: int):
+    """Open the input or output device at want_rate if it accepts it, else at a rate it does accept.
+
+    Returns (stream, rate, channels). The caller resamples when rate != want_rate."""
     import sounddevice as sd
-    block = int(RATE * 0.03)
-    chunks, started, quiet = [], False, 0.0
-    with sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=block) as stream:
+    is_in = kind == "input"
+    dev = _device_setting("AUDIO_IN" if is_in else "AUDIO_OUT")
+    fixed = int(os.environ.get("AUDIO_IN_RATE" if is_in else "AUDIO_OUT_RATE", "0") or 0)
+    tries = [_OPENED[(kind, want_rate)]] if (kind, want_rate) in _OPENED else []
+    if not tries:
+        native = int(sd.query_devices(dev, kind)["default_samplerate"])
+        rates = [fixed] if fixed else list(dict.fromkeys([want_rate, native, 48000, 44100]))
+        tries = [(r, ch) for r in rates for ch in (1, 2)]
+    err = None
+    for rate, ch in tries:
+        try:
+            if is_in:
+                s = sd.InputStream(samplerate=rate, channels=ch, dtype="float32", device=dev,
+                                   blocksize=int(rate * 0.03))
+            else:
+                s = sd.RawOutputStream(samplerate=rate, channels=ch, dtype="int16", device=dev)
+        except sd.PortAudioError as e:
+            err = e
+            continue
+        if (kind, want_rate) not in _OPENED:
+            _OPENED[(kind, want_rate)] = (rate, ch)
+            if dev is not None or rate != want_rate:
+                name = sd.query_devices(dev, kind)["name"]
+                note = f", resampling from {want_rate} Hz" if rate != want_rate else ""
+                print(f"Sound {kind}: '{name}' at {rate} Hz, {ch} channel(s){note}.")
+        return s, rate, ch
+    raise RuntimeError(f"Could not open the sound {kind} device {dev!r}: {err}. "
+                       f"Check AUDIO_IN / AUDIO_OUT in .env (list them with --list-devices).")
+
+
+class Resampler:
+    """Linear resampling that carries over between chunks, so streamed audio has no clicks.
+    Phone audio has nothing above 4 kHz, so this simple method is enough."""
+
+    def __init__(self, src: int, dst: int):
+        self.step, self.t, self.prev = src / dst, 0.0, None
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        if self.step == 1:
+            return x
+        data = x if self.prev is None else np.concatenate(([self.prev], x))
+        n = len(data)
+        if n == 0 or self.t > n - 1:
+            if n:
+                self.t -= n - 1
+                self.prev = data[-1]
+            return np.zeros(0, dtype=np.float32)
+        count = int((n - 1 - self.t) // self.step) + 1
+        out = np.interp(self.t + self.step * np.arange(count), np.arange(n), data)
+        self.t += self.step * count - (n - 1)
+        self.prev = data[-1]
+        return out.astype(np.float32)
+
+
+class LineOut:
+    """Plays mono audio made at src_rate on AUDIO_OUT (the speakers, or the phone line on the server),
+    resampling and duplicating to stereo when the device needs it. AUDIO_OUT_GAIN scales the volume."""
+
+    def __init__(self, src_rate: int):
+        self.src = src_rate
+        self.stream, self.rate, self.ch = open_stream("output", src_rate)
+        self.gain = float(os.environ.get("AUDIO_OUT_GAIN", "1") or 1)
+        self.rs = Resampler(src_rate, self.rate)
+        self.stream.start()
+
+    def write(self, pcm: bytes):
+        """16-bit little-endian mono PCM at src_rate."""
+        if self.rate == self.src and self.ch == 1 and self.gain == 1:
+            self.stream.write(pcm)
+        else:
+            self.write_float(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768)
+
+    def write_float(self, audio: np.ndarray):
+        y = self.rs(np.asarray(audio, dtype=np.float32)) * self.gain
+        y = (np.clip(y, -1, 1) * 32767).astype("<i2")
+        if self.ch == 2:
+            y = np.repeat(y, 2)
+        if len(y):
+            self.stream.write(y.tobytes())
+
+    def close(self):
+        self.stream.stop()  # waits until everything written has been played
+        self.stream.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def play(audio: np.ndarray, rate: int):
+    """Play a whole clip and wait until it has finished."""
+    with LineOut(rate) as out:
+        out.write_float(audio)
+
+
+def record_utterance(threshold: float, silence_s: float = 0.5, max_s: float = 15,
+                     stop=None, max_wait: float | None = None) -> np.ndarray:
+    """Wait for speech, then record until a short silence. Returns 16 kHz mono.
+
+    stop:      optional function, checked about twice a second; True (e.g. the caller hung up) ends
+               the wait and returns an empty array.
+    max_wait:  give up after this many seconds of silence and return an empty array."""
+    stream, rate, ch = open_stream("input", RATE)
+    gain = float(os.environ.get("AUDIO_IN_GAIN", "1") or 1)
+    channel = min(int(os.environ.get("AUDIO_IN_CHANNEL", "0") or 0), ch - 1)
+    block = int(rate * 0.03)
+    chunks, started, quiet, waited, n = [], False, 0.0, 0.0, 0
+    with stream:
         while True:
             data, _ = stream.read(block)
-            level = float(np.sqrt(np.mean(data ** 2)))
+            mono = data[:, channel] * gain
+            level = float(np.sqrt(np.mean(mono ** 2)))
+            n += 1
+            if stop and n % 16 == 0 and stop():
+                return np.zeros(0, dtype=np.float32)
             if not started:
+                waited += 0.03
                 if level > threshold:
                     started = True
-                    chunks.append(data.copy())
+                    chunks.append(mono.copy())
+                elif max_wait and waited >= max_wait:
+                    return np.zeros(0, dtype=np.float32)
                 continue
-            chunks.append(data.copy())
+            chunks.append(mono.copy())
             quiet = quiet + 0.03 if level < threshold else 0.0
             if quiet >= silence_s or len(chunks) * 0.03 >= max_s:
-                return np.concatenate(chunks)[:, 0]
+                return resample(np.concatenate(chunks), rate, RATE)
+
+
+def line_levels(seconds: float = 10):
+    """Print the input level twice a second, to pick a speech threshold for the line."""
+    stream, rate, ch = open_stream("input", RATE)
+    gain = float(os.environ.get("AUDIO_IN_GAIN", "1") or 1)
+    channel = min(int(os.environ.get("AUDIO_IN_CHANNEL", "0") or 0), ch - 1)
+    with stream:
+        for _ in range(int(seconds * 2)):
+            data, _ = stream.read(int(rate * 0.5))
+            level = float(np.sqrt(np.mean((data[:, channel] * gain) ** 2)))
+            print(f"level {level:.4f}  {'#' * min(60, int(level * 600))}")
 
 
 KOKORO_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -184,9 +330,8 @@ class Voice:
 
     def say(self, text: str):
         if self.kokoro:
-            import sounddevice as sd
             audio, rate = self.kokoro.create(text, voice=self.name, speed=self.speed)
-            sd.play(audio, rate, blocking=True)
+            play(audio, rate)
         elif self.sapi:
             self.sapi.Speak(text)  # blocks until finished
         else:
@@ -294,8 +439,7 @@ class ElevenLabsVoice:
     # --- the background speaker ---
 
     def _speaker(self):
-        import sounddevice as sd
-        with sd.RawOutputStream(samplerate=self.RATE, channels=1, dtype="int16") as out:
+        with LineOut(self.RATE) as out:
             while True:
                 text = self._q.get()
                 played = False
@@ -440,9 +584,8 @@ class LocalVoice:
         self.engine = engine
 
     def say(self, text: str):
-        import sounddevice as sd
         audio, rate = self.engine.synth(text)
-        sd.play(audio, rate, blocking=True)
+        play(audio, rate)
 
     def done(self):
         time.sleep(0.2)

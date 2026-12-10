@@ -37,3 +37,8 @@ models/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Phone service
+outbound_calls.jsonl
+phone-bridge/queue/
+.phone.lock

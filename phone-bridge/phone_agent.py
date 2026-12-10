@@ -1,0 +1,315 @@
+"""Puja on real phone calls: the home server answers and places calls through the Galaxy J2.
+
+    caller's voice: phone headset out -> server mic-in (pink)  -> ears (speech-to-text)
+    Puja's voice:   voice (text-to-speech) -> server line-out (green) -> phone headset mic
+    call control:   ADB over the USB cable (phone.py)
+
+The conversation itself is the same code as the laptop test (../laptop-voice-test/agent.py), so
+call_script.toml, knowledge/ and the tools work the same here.
+
+    python phone_agent.py --check                    # phone, sound devices and keys, no call
+    python phone_agent.py --watch                    # print the phone's call state; ring it to see detection
+    python phone_agent.py --levels                   # input level on the line, to set SPEECH_THRESHOLD
+    python phone_agent.py --serve --once             # answer ONE incoming call, then exit (first test)
+    python phone_agent.py --serve                    # answer every call; what the systemd service runs
+    python phone_agent.py --outbound "Glow Salon"    # call one listed business (queued if the service runs)
+
+Outbound calls only go to businesses listed on Tomdum, never to anyone on the do-not-call list,
+only inside CALL_HOURS, not twice within RECALL_DAYS, and Puja always says she is an AI assistant.
+"""
+import argparse
+import fcntl
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+AGENT_DIR = HERE.parent / "laptop-voice-test"
+os.environ.setdefault("PUJA_ENV", str(HERE / ".env"))  # agent.py reads this .env (keys + phone settings)
+sys.path.insert(0, str(AGENT_DIR))
+
+import agent  # noqa: E402  (loads .env)
+import speech  # noqa: E402
+import tomdum  # noqa: E402
+from phone import IDLE, IN_CALL, RINGING, Phone, PhoneError, clean_number  # noqa: E402
+
+QUEUE = HERE / "queue"        # outbound calls waiting for the running service
+LOCK = HERE / ".phone.lock"   # only one program drives the phone at a time
+CALLS_LOG = "outbound_calls.jsonl"  # in laptop-voice-test/, next to the do-not-call list
+
+
+def log(msg: str):
+    print(time.strftime("%H:%M:%S ") + msg, flush=True)
+
+
+# ---------------------------------------------------------------- outbound rules
+
+def in_call_hours() -> bool:
+    start, end = (int(x) for x in os.environ.get("CALL_HOURS", "10-18").split("-"))
+    return start <= time.localtime().tm_hour < end
+
+
+def why_not_call(brief: dict, again: bool = False) -> str | None:
+    """A reason not to call this business, or None if it's fine."""
+    if tomdum.on_do_not_call(brief):
+        return f"{brief['name']} is on the do-not-call list"
+    if not brief.get("phone"):
+        return f"{brief['name']} has no phone number on Tomdum"
+    try:
+        clean_number(brief["phone"])
+    except PhoneError as e:
+        return str(e)
+    if not in_call_hours():
+        return f"it's outside calling hours (CALL_HOURS={os.environ.get('CALL_HOURS', '10-18')})"
+    days = float(os.environ.get("RECALL_DAYS", "7"))
+    if not again:
+        for row in tomdum.read_jsonl(CALLS_LOG):
+            if row.get("business_id") == brief.get("id") and \
+                    time.time() - row.get("ts", 0) < days * 86400:
+                return f"{brief['name']} was already called on {row.get('time')} (use --again to call anyway)"
+    return None
+
+
+def record_attempt(brief: dict, result: str, seconds: float = 0):
+    tomdum.append_jsonl(CALLS_LOG, {"ts": time.time(), "business_id": brief.get("id"), "business": brief["name"],
+                                    "phone": brief.get("phone"), "result": result, "seconds": round(seconds)})
+
+
+# ---------------------------------------------------------------- one call
+
+def handle_incoming(phone: Phone, parts, args, lang: str):
+    number = phone.number
+    log(f"Incoming call from {number or 'a hidden number'}")
+    time.sleep(args.ring_delay)  # let it ring a moment, like a person picking up
+    if phone.read()["state"] != RINGING:
+        log("It stopped ringing before we answered.")
+        return
+    if not phone.answer():
+        log("Could not answer the call (try ANSWER_KEYS in .env, see README).")
+        return
+    log("Answered.")
+    tomdum.CURRENT_CALL.clear()
+    if number:
+        tomdum.CURRENT_CALL["phone"] = number
+    try:
+        time.sleep(0.6)  # the audio path needs a moment after pickup
+        agent.converse(args, "inbound", lang, None, *parts, line=phone)
+    finally:
+        phone.hang_up()
+        log("Call finished. Waiting for the next one.")
+
+
+def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool):
+    brief = tomdum.get_brief(target)
+    reason = why_not_call(brief, again)
+    if reason:
+        log(f"Not calling: {reason}.")
+        return
+    number = clean_number(brief["phone"])
+    tomdum.CURRENT_CALL.clear()
+    tomdum.CURRENT_CALL.update(business_id=brief.get("id"), business=brief["name"],
+                               phone=brief["phone"], url=brief.get("url"))
+    log(f"Dialing {brief['name']} at {number} ...")
+    started = time.time()
+    try:
+        phone.dial(number)
+        picked = phone.wait_answered(args.ring_timeout)
+        if picked is False:
+            log("No answer (or busy / rejected).")
+            record_attempt(brief, "no answer")
+            return
+        if picked is None:
+            log("This phone doesn't report when the other side picks up; listening for their 'hello'.")
+            args.hello_wait = args.ring_timeout
+        else:
+            log("They picked up.")
+            args.hello_wait = 4  # most people say hello within a few seconds; then Puja speaks first
+        messages = agent.converse(args, "outbound", lang, brief, *parts, line=phone)
+        spoke = any(m["role"] == "user" for m in messages)
+        record_attempt(brief, "talked" if spoke else "answered, silent", time.time() - started)
+    finally:
+        phone.hang_up()
+        log("Hung up.")
+
+
+# ---------------------------------------------------------------- the service
+
+def take_lock(wait: bool):
+    f = open(LOCK, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
+def next_queued():
+    QUEUE.mkdir(exist_ok=True)
+    files = sorted(QUEUE.glob("*.json"))
+    if not files:
+        return None
+    job = json.loads(files[0].read_text(encoding="utf-8"))
+    files[0].unlink()
+    return job
+
+
+def serve(args, lang: str):
+    lock = take_lock(wait=False)
+    if lock is None:
+        raise SystemExit("Another copy is already using the phone (is the service running? "
+                         "sudo systemctl stop tomdum-phone)")
+    phone = Phone()
+    log(f"Phone: {phone.check()}")
+    phone.watch()
+    parts = agent.make_parts(args, lang)
+    log("Puja is ready. Waiting for calls." + (" (one call, then exit)" if args.once else ""))
+    while True:
+        try:
+            if phone.state == RINGING:
+                handle_incoming(phone, parts, args, lang)
+                if args.once:
+                    return
+            elif phone.state == IDLE and not args.once:
+                job = next_queued()
+                if job:
+                    place_call(phone, parts, args, lang, job["target"], job.get("again", False))
+            time.sleep(0.3)
+        except KeyboardInterrupt:
+            phone.hang_up()
+            raise
+        except PhoneError as e:
+            log(f"Phone problem: {e}. Retrying in 5 s.")
+            time.sleep(5)
+        except SystemExit as e:  # e.g. business not found for a queued call
+            log(str(e))
+        except Exception:  # noqa: BLE001  one bad call must not stop the service
+            traceback.print_exc()
+            try:
+                phone.hang_up()
+            except PhoneError:
+                pass
+            time.sleep(2)
+
+
+def outbound(args, lang: str):
+    brief = tomdum.get_brief(args.outbound)
+    reason = why_not_call(brief, args.again)
+    if reason:
+        raise SystemExit(f"Not calling: {reason}.")
+    print(f"{brief['name']} ({brief.get('area', '')}), phone {brief['phone']}. Brief from {brief.get('source')}:")
+    for point in brief.get("talking_points", []):
+        print(f"  - {point}")
+    if not args.yes and input("Call them now? Type yes: ").strip().lower() != "yes":
+        raise SystemExit("Not calling.")
+    lock = take_lock(wait=False)
+    if lock is None:  # the service owns the phone: hand the call to it
+        QUEUE.mkdir(exist_ok=True)
+        job = QUEUE / f"{time.strftime('%Y%m%d-%H%M%S')}.json"
+        job.write_text(json.dumps({"target": brief.get("id") or brief["name"], "again": args.again}), encoding="utf-8")
+        print("The phone service is running, so the call is queued; it dials when the line is free.\n"
+              "Follow it with:  journalctl -u tomdum-phone -f")
+        return
+    phone = Phone()
+    log(f"Phone: {phone.check()}")
+    phone.watch()
+    parts = agent.make_parts(args, lang)
+    place_call(phone, parts, args, lang, brief.get("id") or brief["name"], args.again)
+
+
+# ---------------------------------------------------------------- checks
+
+def watch(seconds: float):
+    phone = Phone()
+    print(f"Phone: {phone.check()}")
+    print("Printing the call state when it changes. Call the J2 from your mobile, answer and hang up,\n"
+          "or dial out from it, to see what it reports. Ctrl+C to stop.\n")
+    last, end = None, time.time() + seconds
+    while time.time() < end:
+        r = phone.read()
+        precise = r["precise"]
+        now = (r["state"], r["number"], precise, r["telecom"])
+        if now != last:
+            p = f"{precise} ({precise_name(precise)})" if precise is not None else "not reported"
+            log(f"state={r['state']:<8} number={r['number'] or '-':<14} precise={p:<16} telecom={r['telecom'] or '-'}")
+            last = now
+        time.sleep(0.5)
+
+
+def precise_name(precise):
+    from phone import PRECISE
+    return PRECISE.get(precise, "?")
+
+
+def check(args, lang: str):
+    ok = True
+    try:
+        print(f"Phone: {Phone().check()}")
+    except PhoneError as e:
+        ok = False
+        print(f"Phone: PROBLEM: {e}")
+    for kind, rate in (("input", speech.RATE), ("output", 24000)):
+        try:
+            s, got, ch = speech.open_stream(kind, rate)
+            s.close()
+            print(f"Sound {kind}: OK ({got} Hz, {ch} channel(s))")
+        except Exception as e:  # noqa: BLE001
+            ok = False
+            print(f"Sound {kind}: PROBLEM: {e}")
+    print(f"Language: {lang}. Calling hours now: {'yes' if in_call_hours() else 'no'} "
+          f"(CALL_HOURS={os.environ.get('CALL_HOURS', '10-18')})")
+    agent.check_keys()
+    print("\nAll good." if ok else "\nFix the problems above first.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--serve", action="store_true", help="answer incoming calls (and place queued outbound calls)")
+    p.add_argument("--once", action="store_true", help="with --serve: handle one incoming call, then exit")
+    p.add_argument("--outbound", metavar="BUSINESS", help="call one business listed on Tomdum (name or id)")
+    p.add_argument("--yes", action="store_true", help="with --outbound: don't ask before dialing")
+    p.add_argument("--again", action="store_true", help="with --outbound: call even if called recently")
+    p.add_argument("--check", action="store_true", help="check the phone, sound devices and API keys")
+    p.add_argument("--watch", action="store_true", help="print the phone's call state as it changes")
+    p.add_argument("--levels", action="store_true", help="print the line input level for 20 s")
+    p.add_argument("--list-devices", action="store_true", help="list sound devices")
+    p.add_argument("--ring-delay", type=float, default=float(os.environ.get("RING_DELAY", "2")),
+                   help="seconds to let an incoming call ring before answering (default 2)")
+    p.add_argument("--ring-timeout", type=float, default=float(os.environ.get("RING_TIMEOUT", "40")),
+                   help="seconds to wait for an outbound call to be picked up (default 40)")
+    p.add_argument("--idle", type=float, default=float(os.environ.get("IDLE_SECONDS", "12")),
+                   help="seconds of silence before Puja asks 'are you there?' (3 times = hang up)")
+    agent.add_voice_args(p)
+    p.set_defaults(text=False, hello_wait=4)
+    args = p.parse_args()
+
+    if args.list_devices:
+        import sounddevice as sd
+        print(sd.query_devices())
+        return
+    if args.watch:
+        return watch(3600)
+    if args.levels:
+        print("Stay quiet for a few seconds, then talk on the call. Set SPEECH_THRESHOLD in .env\n"
+              "between the quiet level and the talking level (about 3x the quiet level).")
+        return speech.line_levels(20)
+
+    agent.resolve_auto(args)
+    lang = agent.pick_language(args)
+    if args.check:
+        return check(args, lang)
+    if args.outbound:
+        return outbound(args, lang)
+    if args.serve:
+        return serve(args, lang)
+    p.print_help()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\nStopped.")
