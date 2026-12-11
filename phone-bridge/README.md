@@ -119,6 +119,24 @@ cd ../phone-bridge
 
 Android says "in a call" as soon as it starts dialing, so Puja checks the phone's detailed call state to know when they really pick up. Run `--watch` and dial out from the J2 by hand once: if you see `precise=3 (dialing)` change to `precise=1 (active)` when the other side answers, this works. If it shows `precise=not reported` and `telecom=-`, Puja instead waits for the other side to say hello, which a caller tune can confuse. Tell me what `--watch` shows and I'll adjust.
 
+## ADB over Wi-Fi (no USB cable)
+
+The USB cable between the phone and the server can cause a ground loop: a buzz on Puja's voice that goes away when you unplug the USB. It can also drop out during calls. To avoid both, control the phone over Wi-Fi instead. The server can stay on its network cable, as long as the phone's Wi-Fi is on the same router.
+
+1. On the phone: connect to your Wi-Fi. Then in Settings > Wi-Fi > (menu) Advanced, set **Keep Wi-Fi on during sleep** to **Always**. Find its IP address (Settings > About phone > Status), for example `192.168.0.60`. In your router, give the phone a fixed IP (DHCP reservation) so the address doesn't change.
+2. With the USB cable still plugged in, run on the server:
+```
+adb tcpip 5555
+adb connect 192.168.0.60:5555
+adb devices          # shows 192.168.0.60:5555  device
+```
+3. Unplug the USB cable and charge the phone from a wall charger, not from the server.
+4. In `.env`: `PHONE_ADB_ADDR=192.168.0.60:5555`. Puja connects to that address at startup, and reconnects by herself if the link drops.
+
+After the phone restarts, ADB over Wi-Fi is switched off again. Plug the USB cable in once, run `adb tcpip 5555`, and unplug it.
+
+Mixer settings that worked with the J2 on the rear jacks: Master 80%, Front 50%, Capture 70%, Rear Mic Boost 0, Capture Source Rear Mic (save them with `sudo alsactl store`).
+
 ## Using a different phone (Huawei P smart)
 
 Nothing in the code is tied to the J2. To switch phones:

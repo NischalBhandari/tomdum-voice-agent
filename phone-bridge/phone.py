@@ -36,31 +36,54 @@ class PhoneError(RuntimeError):
 
 class Phone:
     def __init__(self, serial: str = ""):
-        self.serial = serial or os.environ.get("ADB_SERIAL", "")
+        # A USB serial (76bacc69) or, for ADB over Wi-Fi, the phone's address (192.168.0.60:5555).
+        self.serial = serial or os.environ.get("PHONE_ADB_ADDR") or os.environ.get("ADB_SERIAL", "")
+        self.wifi = ":" in self.serial
         self.state, self.number, self.precise, self.telecom = IDLE, "", None, None
         self.last_ok = 0.0
         self._watching = False
 
     # ------------------------------------------------------------ adb
 
-    def adb(self, *args: str, timeout: float = 10) -> str:
-        cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + list(args)
+    def adb(self, *args: str, timeout: float = 10, retry: bool = True) -> str:
+        cmd = ["adb"] + (["-s", self.serial] if self.serial and args[0] != "devices" else []) + list(args)
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            raise PhoneError(f"adb {' '.join(args)} timed out")
-        if r.returncode != 0:
-            raise PhoneError(f"adb {' '.join(args)} failed: {(r.stderr or r.stdout).strip()}")
-        return r.stdout
+            r = None
+        if r is not None and r.returncode == 0:
+            return r.stdout
+        err = "timed out" if r is None else (r.stderr or r.stdout).strip()
+        if retry and self.wifi and args[0] != "devices":  # Wi-Fi link dropped: reconnect once and retry
+            self.connect(quiet=True)
+            return self.adb(*args, timeout=timeout, retry=False)
+        raise PhoneError(f"adb {' '.join(args)} failed: {err}")
+
+    def connect(self, quiet: bool = False) -> bool:
+        """ADB over Wi-Fi: (re)connect to PHONE_ADB_ADDR. True if adb now sees the phone."""
+        if not self.wifi:
+            return True
+        try:
+            r = subprocess.run(["adb", "connect", self.serial], capture_output=True, text=True, timeout=8)
+            out = (r.stdout + r.stderr).strip()
+        except subprocess.TimeoutExpired:
+            out = "timed out"
+        ok = "connected" in out and "cannot" not in out and "failed" not in out
+        if not quiet or not ok:
+            print(f"  [adb connect {self.serial}: {out}]")
+        return ok
 
     def check(self) -> str:
         """Make sure adb sees the phone. Returns a short description."""
         if shutil.which("adb") is None:
             raise PhoneError("adb not found. Install it with: sudo apt install adb")
+        if self.wifi and not self.connect():
+            raise PhoneError(f"Can't reach the phone at {self.serial} over Wi-Fi. Is it on the same network, "
+                             f"and was 'adb tcpip 5555' run since it last restarted? (see README)")
         rows = [l.split() for l in self.adb("devices").splitlines()[1:] if l.strip()]
         ready = [r[0] for r in rows if len(r) > 1 and r[1] == "device"]
         if self.serial and self.serial not in ready:
-            if len(ready) == 1:  # a different phone is plugged in (e.g. swapped the J2 for the Huawei)
+            if len(ready) == 1 and not self.wifi:  # a different phone is plugged in (e.g. swapped the J2 for the Huawei)
                 print(f"Note: ADB_SERIAL is {self.serial}, but the only phone plugged in is {ready[0]}; "
                       f"using that. Put ADB_SERIAL={ready[0]} in .env (or leave it empty).")
                 self.serial = ready[0]
