@@ -22,7 +22,7 @@ try = ["टम्डम्", "टमडम", "टम-डम", "टुम्ड�
 
 # Ways speech-to-text mishears the name. They are changed to "Tomdum" before the brain sees them.
 # Upper/lower case and spaces or hyphens between the halves don't matter.
-heard_as = ["tamdam", "tomdom", "tumdum", "tomdum", "tamdum", "tumdam", "tomdam", "tondum", "tom dom",
+heard_as = ["tomtom", "tamtam", "tumtum", "tamdam", "tomdom", "tumdum", "tomdum", "tamdum", "tumdam", "tomdam", "tondum", "tom dom",
             "टमडम", "टम्डम", "टमटम", "टम्टम", "तमतम", "तमदम", "टमडम्", "टम्डम्", "टुमडुम", "टमदम"]
 
 [en]

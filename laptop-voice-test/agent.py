@@ -304,6 +304,9 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
 
     turn = {}  # timings of the current turn
     stop = (lambda: not line.active()) if line else None
+    for part in (llm, stt, voice):  # open the connections to Gemini / ElevenLabs now, not on the first turn
+        if hasattr(part, "prewarm"):
+            part.prewarm()
 
     def listen(max_wait=None):
         """What the other side said; "" if nothing understood; None if they said nothing for max_wait s."""

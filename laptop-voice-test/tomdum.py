@@ -293,10 +293,19 @@ def fix_heard(text: str) -> str:
     return _HEARD.sub(BRAND, text)
 
 
+def to_devanagari(text: str) -> str:
+    """The LLM sometimes slips a letter from a sister script into Nepali (Gurmukhi ਾ in 'भेट्टਾउन').
+    Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and Malayalam are laid out like
+    Devanagari, 128 code points apart, so each stray letter maps straight to its Devanagari twin."""
+    return "".join(chr(0x0900 + (ord(c) & 0x7F)) if 0x0980 <= ord(c) <= 0x0D7F else c for c in text)
+
+
 def for_voice(text: str, lang: str, spoken: str | None = None) -> str:
     """Just before speaking: swap 'Tomdum' for the spelling that makes the voice say 'tum-dum'.
 
     In Nepali the suffix is joined back on: 'Tomdum को' -> 'टम्डम्को'."""
+    if lang == "ne":
+        text = to_devanagari(text)
     spoken = spoken or PRON.get(lang) or BRAND
     joiner = "" if not spoken.isascii() else " "
     return _BRAND_IN_TEXT.sub(lambda m: spoken + (joiner if m.group(1) else ""), text)

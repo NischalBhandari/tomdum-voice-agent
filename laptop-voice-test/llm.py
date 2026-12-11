@@ -25,6 +25,23 @@ import requests
 KEEP_ALIVE = "30m"  # keep the Ollama model in VRAM between calls
 GEMINI_URL = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
 
+
+class KeptConnection:
+    """One HTTPS connection kept open between requests. Opening a new one to Google from Nepal
+    costs a TLS handshake (several round trips, ~0.3 to 1 s) on every turn. Replaced after
+    max_idle seconds of quiet, because servers drop idle connections and a dropped one fails."""
+
+    def __init__(self, max_idle: float = 50):
+        self.max_idle, self.s, self.last = max_idle, None, 0.0
+
+    def session(self) -> requests.Session:
+        if self.s is None or time.time() - self.last > self.max_idle:
+            if self.s is not None:
+                self.s.close()
+            self.s = requests.Session()
+        self.last = time.time()
+        return self.s
+
 THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 # Sentence ends: . ! ? and the Devanagari danda । (Nepali full stop)
 SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
@@ -49,6 +66,9 @@ class BaseLLM:
     def _stream(self, messages: list):
         """Yield (text_piece, finished_tool_calls) as the reply streams in."""
         raise NotImplementedError
+
+    def prewarm(self) -> None:
+        """Called when a call starts: open connections now, so the first reply isn't slower."""
 
     def chat(self, messages: list, on_sentence=None) -> tuple[str, bool]:
         """Run the conversation until the model answers. Returns (full reply, ended).
@@ -253,12 +273,30 @@ class GeminiLLM(BaseLLM):
         self.usage = {"input_tokens": 0, "output_tokens": 0, "requests": 0}
         self.declarations = [{"name": t["function"]["name"], "description": t["function"]["description"],
                               "parametersJsonSchema": t["function"]["parameters"]} for t in tools]
+        self._conns = {}  # model -> KeptConnection
+        # If the main model hasn't started answering after this many seconds, also ask the next
+        # model and use whichever starts first (0 = off). Cuts the occasional 5 to 6 s wait.
+        self.hedge_after = float(os.environ.get("GEMINI_HEDGE", "2.5"))
+
+    def _http(self, model: str) -> requests.Session:
+        return self._conns.setdefault(model, KeptConnection()).session()
+
+    def prewarm(self) -> None:
+        import threading
+
+        def go(model):
+            try:
+                self._http(model).get(f"{GEMINI_URL}/models/{model}", params={"key": self.key}, timeout=5)
+            except requests.RequestException:
+                pass
+        for m in self.models[:2]:
+            threading.Thread(target=go, args=(m,), daemon=True).start()
 
     def warm_up(self) -> None:
         print(f"Using Gemini {self.model} (if busy: {', '.join(self.models[1:]) or 'no fallback'}).")
 
     @staticmethod
-    def _to_gemini(messages: list) -> tuple[dict | None, list]:
+    def _to_gemini(messages: list, skip_signatures: bool = False) -> tuple[dict | None, list]:
         system, contents = None, []
 
         def add(role, part):
@@ -282,8 +320,10 @@ class GeminiLLM(BaseLLM):
                     if c.get("id"):
                         call["id"] = c["id"]
                     part = {"functionCall": call}
-                    if c.get("thought_signature"):
+                    if c.get("thought_signature") and not skip_signatures:
                         part["thoughtSignature"] = c["thought_signature"]
+                    elif skip_signatures and i == 0:
+                        part["thoughtSignature"] = "skip_thought_signature_validator"
                     elif unsigned and i == 0:
                         part["thoughtSignature"] = "skip_thought_signature_validator"
                     add("model", part)
@@ -321,7 +361,7 @@ class GeminiLLM(BaseLLM):
         if cfg:
             gen["thinkingConfig"] = cfg
         # The key goes in ?key=, the same way as the models-list check that works with AQ. keys.
-        r = requests.post(f"{GEMINI_URL}/models/{model}:streamGenerateContent",
+        r = self._http(model).post(f"{GEMINI_URL}/models/{model}:streamGenerateContent",
                           params={"alt": "sse", "key": self.key}, json={**body, "generationConfig": gen},
                           timeout=(self.CONNECT_TIMEOUT, self.FIRST_WORDS_TIMEOUT), stream=True)
         if r.status_code >= 400:
@@ -331,16 +371,60 @@ class GeminiLLM(BaseLLM):
         first = next((l for l in lines if l and l.startswith("data:")), None)  # may time out
         return r.status_code, lines, first, ""
 
-    def _stream(self, messages):
-        system, contents = self._to_gemini(messages)
+    def _race(self, body: dict):
+        """Ask the main model. If it hasn't started answering within hedge_after seconds, say
+        "one moment", also ask the next model, and use whichever starts first. Returns
+        (model, status, lines, first_line, error) or None if neither worked (then the normal
+        retry path below takes over)."""
+        import queue
+        import threading
+        q, models = queue.Queue(), self.models[:2]
+
+        def go(m):
+            try:
+                q.put((m,) + self._open(m, body))
+            except Exception as e:  # noqa: BLE001  timeouts etc.: the other one may still win
+                q.put((m, 0, None, None, str(e)))
+
+        threading.Thread(target=go, args=(models[0],), daemon=True).start()
+        running, hedged = 1, False
+        end = time.time() + self.CONNECT_TIMEOUT + self.FIRST_WORDS_TIMEOUT + 1
+        while running and time.time() < end:
+            try:
+                m, status, lines, first, err = q.get(timeout=self.hedge_after if not hedged else max(0.05, end - time.time()))
+            except queue.Empty:
+                if not hedged:
+                    hedged, running = True, running + 1
+                    print(f"  [{models[0]} slow to start, also asking {models[1]}]")
+                    if self.on_wait:
+                        self.on_wait()
+                    threading.Thread(target=go, args=(models[1],), daemon=True).start()
+                continue
+            running -= 1
+            if status and status < 400 and first:
+                if m != models[0]:
+                    print(f"  [{m} answered first]")
+                return m, status, lines, first, err
+        return None
+
+    def _body(self, messages, skip_signatures=False) -> dict:
+        system, contents = self._to_gemini(messages, skip_signatures)
         body = {"contents": contents, "tools": [{"functionDeclarations": self.declarations}],
                 "generationConfig": {"temperature": 0.5, "maxOutputTokens": self.max_tokens}}
         if system:
             body["systemInstruction"] = system
+        return body
+
+    def _stream(self, messages):
+        body = self._body(messages)
 
         waited, problems, opened, status, err = False, [], None, 0, ""
         start, offline, problem = time.time(), False, None
-        for model in list(self.models):
+        raced = self._race(body) if self.hedge_after > 0 and len(self.models) > 1 else None
+        if raced:
+            opened, status, lines, first, err = raced
+            waited = True
+        for model in ([] if raced else list(self.models)):
             if time.time() - start > self.budget or offline:
                 problems.append("gave up (time budget)" if not offline else "no internet?")
                 break
@@ -350,6 +434,11 @@ class GeminiLLM(BaseLLM):
                     if status == 400 and "thinking" in err.lower() and model not in self.no_thinking:
                         print(f"  [{model} doesn't accept that thinking setting, retrying without it]")
                         self.no_thinking.add(model)
+                        status, lines, first, err = self._open(model, body)
+                    if status == 400 and "signature" in err.lower():
+                        # a tool call signed by another Gemini model (after a switch): resend unsigned
+                        print("  [Gemini refused an earlier tool-call signature, resending without]")
+                        body = self._body(messages, skip_signatures=True)
                         status, lines, first, err = self._open(model, body)
                     problem = f"busy ({status})" if status in self.RETRY_CODES else None
                     if status == 404:  # model retired or not offered to this key: skip it for good
@@ -382,7 +471,7 @@ class GeminiLLM(BaseLLM):
         if not opened:
             raise RuntimeError(f"Gemini didn't answer ({'; '.join(problems)}). Check the internet connection, "
                                f"or set GEMINI_MODEL / GEMINI_FALLBACK_MODELS in .env.")
-        if opened != self.model:
+        if opened != self.model and not raced:  # a one-off race winner doesn't change the main model
             print(f"  [switched to {opened} for the rest of this call]")
             self.model = opened
             self.models.remove(opened)
@@ -546,6 +635,10 @@ class RouterLLM(BaseLLM):
         self._max_tokens = n
         for b in self.backends:
             b.llm.max_tokens = n
+
+    def prewarm(self) -> None:
+        for b in self.backends:
+            b.llm.prewarm()
 
     def warm_up(self) -> None:
         for b in self.backends:

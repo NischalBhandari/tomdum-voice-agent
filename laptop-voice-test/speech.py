@@ -342,6 +342,18 @@ class Voice:
         time.sleep(0.3)  # let the room echo die down before listening again
 
 
+def _prewarm(conn, key: str):
+    """Open the connection to ElevenLabs in the background, so the first request is quick."""
+    import threading
+
+    def go():
+        try:
+            conn.session().get(f"{ELEVEN}/models", headers={"xi-api-key": key}, timeout=5)
+        except requests.RequestException:
+            pass
+    threading.Thread(target=go, daemon=True).start()
+
+
 class ElevenLabsSTT:
     """ElevenLabs Scribe: send the recorded utterance, get text back. Supports Nepali."""
 
@@ -350,15 +362,30 @@ class ElevenLabsSTT:
         if not self.key:
             raise SystemExit("--stt elevenlabs needs ELEVENLABS_API_KEY in laptop-voice-test/.env")
         self.language, self.model = language, model
-        print(f"ElevenLabs speech-to-text ({model}, language {language or 'auto'}).")
+        from llm import KeptConnection
+        self.conn = KeptConnection()
+        # Words to listen out for (keyterm prompting), so "Tomdum" isn't heard as "TomTom".
+        # Comma-separated in .env as STT_KEYTERMS; costs a little extra per minute. Empty = off.
+        self.keyterms = [k.strip() for k in os.environ.get("STT_KEYTERMS", "Tomdum").split(",") if k.strip()]
+        extra = f", listening for: {', '.join(self.keyterms)}" if self.keyterms else ""
+        print(f"ElevenLabs speech-to-text ({model}, language {language or 'auto'}{extra}).")
+
+    def prewarm(self):
+        _prewarm(self.conn, self.key)
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
         pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()  # 16-bit, 16 kHz, mono
         data = {"model_id": self.model, "file_format": "pcm_s16le_16"}
         if language or self.language:
             data["language_code"] = language or self.language
-        r = requests.post(f"{ELEVEN}/speech-to-text", headers={"xi-api-key": self.key}, data=data,
-                          files={"file": ("speech.pcm", pcm, "application/octet-stream")}, timeout=30)
+        if self.keyterms:
+            data["keyterms"] = self.keyterms  # sent as repeated form fields
+        r = self.conn.session().post(f"{ELEVEN}/speech-to-text", headers={"xi-api-key": self.key}, data=data,
+                                     files={"file": ("speech.pcm", pcm, "application/octet-stream")}, timeout=30)
+        if r.status_code in (400, 422) and self.keyterms and "keyterm" in r.text.lower():
+            print(f"  [ElevenLabs refused the keyterms ({r.text[:120]}); turning them off]")
+            self.keyterms = []
+            return self.transcribe(audio, language)
         if r.status_code >= 400:
             raise RuntimeError(f"ElevenLabs STT error {r.status_code}: {r.text[:300]}")
         return r.json().get("text", "").strip()
@@ -390,6 +417,8 @@ class ElevenLabsVoice:
         self._cache = {}          # text -> audio, for short phrases said again and again ("हजुर")
         self.backup = None        # a local synth (piper/mms) used when ElevenLabs fails; set by make_voice
         self.breaker = Breaker("ElevenLabs voice")
+        from llm import KeptConnection
+        self.conn = KeptConnection()
         self._q = queue.Queue()
         self._idle = threading.Event()
         self._idle.set()
@@ -399,8 +428,11 @@ class ElevenLabsVoice:
 
     # --- talking to ElevenLabs ---
 
+    def prewarm(self):
+        _prewarm(self.conn, self.key)
+
     def _request(self, text: str, model: str):
-        return requests.post(f"{ELEVEN}/text-to-speech/{self.voice_id}/stream",
+        return self.conn.session().post(f"{ELEVEN}/text-to-speech/{self.voice_id}/stream",
                              params={"output_format": f"pcm_{self.RATE}"},
                              headers={"xi-api-key": self.key}, timeout=(5, 20), stream=True,
                              json={"text": text, "model_id": model, "language_code": self.language,
@@ -619,6 +651,10 @@ class FallbackSTT:
             print(f"  [loading local Whisper {self.size} as backup ears ...]")
             self.backup = SpeechToText(self.size)
         return self.backup
+
+    def prewarm(self):
+        if hasattr(self.primary, "prewarm"):
+            self.primary.prewarm()
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
         if self.breaker.up():
