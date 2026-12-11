@@ -268,6 +268,12 @@ def line_test(args):
         t = np.arange(2 * 24000) / 24000
         log("Playing a 2 second tone at 24 kHz (Puja's voice path). Listen on your mobile.")
         speech.play((0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), 24000)
+        if os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID"):
+            lang = tomdum.SCRIPT["persona"].get("language", "en")
+            log("Now Puja's real voice (ElevenLabs) says her greeting. Listen on your mobile.")
+            v = speech.ElevenLabsVoice(lang)
+            v.say(tomdum.for_voice(tomdum.lang_cfg(lang)["inbound_greeting"], lang))
+            v.done()
         log("Now talk on your mobile for 6 seconds ...")
         stream, rate, ch = speech.open_stream("input", speech.RATE)
         with stream:

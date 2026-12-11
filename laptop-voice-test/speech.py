@@ -439,34 +439,45 @@ class ElevenLabsVoice:
     # --- the background speaker ---
 
     def _speaker(self):
-        with LineOut(self.RATE) as out:
-            while True:
-                text = self._q.get()
-                played = False
-                try:
-                    if text in self._cache:  # "हजुर" etc.: not counted as the answer's first sound
-                        out.write((self._cache[text] * 32767).astype("<i2").tobytes())
-                    elif self.backup and not self.breaker.up():
+        """Speaks queued sentences. The sound device is opened when there is something to say and
+        closed (after the last sound has really played) when the queue is empty, so done() means
+        the caller has heard everything, and a long quiet spell can't leave the stream stuck."""
+        out = None
+        while True:
+            text = self._q.get()
+            played = False
+            try:
+                if out is None:
+                    out = LineOut(self.RATE)
+                if text in self._cache:  # "हजुर" etc.: not counted as the answer's first sound
+                    out.write((self._cache[text] * 32767).astype("<i2").tobytes())
+                elif self.backup and not self.breaker.up():
+                    self._say_backup(out, text)
+                else:
+                    for pcm in self.stream_chunks(text):
+                        self._mark_first_audio()
+                        out.write(pcm)
+                        played = True
+                    self.breaker.worked()
+            except Exception as e:
+                if self.backup and not played and out is not None:  # nothing heard yet: say it locally
+                    self.breaker.failed(e)
+                    try:
                         self._say_backup(out, text)
-                    else:
-                        for pcm in self.stream_chunks(text):
-                            self._mark_first_audio()
-                            out.write(pcm)
-                            played = True
-                        self.breaker.worked()
-                except Exception as e:
-                    if self.backup and not played:  # nothing heard yet: say the sentence locally instead
-                        self.breaker.failed(e)
+                    except Exception as e2:  # noqa: BLE001
+                        print(f"  [backup voice error: {e2}]")
+                else:
+                    print(f"  [voice error: {e}]")
+            finally:
+                self._q.task_done()
+                if self._q.unfinished_tasks == 0:
+                    if out is not None:
                         try:
-                            self._say_backup(out, text)
-                        except Exception as e2:  # noqa: BLE001
-                            print(f"  [backup voice error: {e2}]")
-                    else:
-                        print(f"  [voice error: {e}]")
-                finally:
-                    self._q.task_done()
-                    if self._q.unfinished_tasks == 0:
-                        self._idle.set()
+                            out.close()  # waits until the last sound has played
+                        except Exception as e:  # noqa: BLE001
+                            print(f"  [sound device error: {e}]")
+                        out = None
+                    self._idle.set()
 
     def _say_backup(self, out, text: str):
         audio, rate = self.backup.synth(text)
