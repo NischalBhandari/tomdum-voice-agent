@@ -460,13 +460,26 @@ class ElevenLabsVoice:
         return np.frombuffer(b"".join(self.stream_chunks(text)), dtype="<i2").astype(np.float32) / 32768
 
     def preload(self, *phrases: str):
-        """Make short, frequent phrases ahead of time so they play instantly."""
+        """Make phrases ahead of time so they play instantly: short frequent ones ("हजुर") at start-up,
+        and an outbound call's opening line while the phone is still ringing. If ElevenLabs fails,
+        the backup voice (piper) makes it instead, so the opening is still ready."""
         for p in phrases:
             if p and p not in self._cache:
                 try:
                     self._cache[p] = self.synth(p)
                 except Exception as e:
                     print(f"  [could not prepare '{p}': {e}]")
+                    if self.backup:
+                        try:
+                            audio, rate = self.backup.synth(p)
+                            self._cache[p] = np.clip(resample(audio, rate, self.RATE), -1, 1).astype(np.float32)
+                        except Exception as e2:  # noqa: BLE001
+                            print(f"  [backup voice could not prepare it either: {e2}]")
+
+    def forget(self, *phrases: str):
+        """Drop one-off preloaded phrases (a call's opening line) once they have been used."""
+        for p in phrases:
+            self._cache.pop(p, None)
 
     # --- the background speaker ---
 

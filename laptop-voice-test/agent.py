@@ -308,18 +308,24 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
         if hasattr(part, "prewarm"):
             part.prewarm()
 
-    def listen(max_wait=None):
-        """What the other side said; "" if nothing understood; None if they said nothing for max_wait s."""
-        if args.text:
-            return tomdum.fix_heard(input("You: ").strip())
+    def record(max_wait=None):
         print("(your turn, speak now ...)" if not line else "(listening ...)")
         audio = record_utterance(args.threshold, args.silence, stop=stop, max_wait=max_wait)
         if line and not line.active():
             raise CallEnded()
+        return audio
+
+    def listen(max_wait=None):
+        """What the other side said; "" if nothing understood; None if they said nothing for max_wait s."""
+        if args.text:
+            return tomdum.fix_heard(input("You: ").strip())
+        return understand(record(max_wait))
+
+    def understand(audio, say_ack=True):
         if not len(audio):
             return None
         t0 = time.time()
-        if ack and voice:
+        if say_ack and ack and voice:
             voice.say(tomdum.for_voice(ack, lang))  # instant "हजुर" while we transcribe and think
         raw = stt.transcribe(audio, lang)
         heard = tomdum.fix_heard(raw)
@@ -335,13 +341,27 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
                 print(f"Waiting for {brief['name']} to say hello ...")
             else:
                 print(f"Calling {brief['name']} ... you are the owner: answer with 'Hello?'")
-            first = listen(max_wait=float(getattr(args, "hello_wait", 0) or 0) or None)
-            if first:
-                messages.append({"role": "user", "content": first})
-        # The opening line is fixed (from call_script.toml): instant, and always includes the AI disclosure.
-        messages.append({"role": "assistant", "content": opening})
-        speak(opening)
-        finish_speaking()
+            hello_wait = float(getattr(args, "hello_wait", 0) or 0) or None
+            if args.text:
+                first = listen(max_wait=hello_wait)
+                if first:
+                    messages.append({"role": "user", "content": first})
+            else:
+                # Speak the instant their "hello" ends: the opening was made while the phone rang
+                # (phone_agent preloads it), and their hello is transcribed while Puja is talking.
+                hello = record(max_wait=hello_wait)
+                messages.append({"role": "assistant", "content": opening})
+                speak(opening)
+                first = understand(hello, say_ack=False) if len(hello) else None
+                turn.pop("stt", None)  # the hello isn't a turn: keep it out of the first timing line
+                if first:
+                    messages.insert(-1, {"role": "user", "content": first})
+                finish_speaking()
+        if kind != "outbound" or args.text:
+            # The opening line is fixed (from call_script.toml): instant, and always includes the AI disclosure.
+            messages.append({"role": "assistant", "content": opening})
+            speak(opening)
+            finish_speaking()
 
         while True:
             heard = listen(max_wait=idle)

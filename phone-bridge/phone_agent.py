@@ -132,6 +132,13 @@ def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, i
     tomdum.CURRENT_CALL.clear()
     tomdum.CURRENT_CALL.update(business_id=brief.get("id"), business=brief["name"],
                                phone=brief["phone"], url=brief.get("url"))
+    # Get everything ready while it rings: the opening line's audio (ElevenLabs, or piper if that
+    # fails) and warm connections to Gemini, ElevenLabs and speech-to-text, so Puja speaks the
+    # moment they say hello instead of waiting for the voice to be made.
+    opening = tomdum.for_voice(tomdum.opening_line("outbound", lang, brief), lang)
+    voice = parts[2]
+    ready = threading.Thread(target=prepare_call, args=(parts, opening), daemon=True)
+    ready.start()
     log(f"Dialing {brief['name']} at {number} ...")
     started = time.time()
     try:
@@ -146,13 +153,31 @@ def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, i
             args.hello_wait = args.ring_timeout
         else:
             log("They picked up.")
-            args.hello_wait = 4  # most people say hello within a few seconds; then Puja speaks first
+            # most people say hello within a second or two; if they don't, Puja speaks first
+            args.hello_wait = float(os.environ.get("HELLO_WAIT", "2.5"))
+        ready.join(timeout=5)  # normally finished long before they pick up
         messages = agent.converse(args, "outbound", lang, brief, *parts, line=phone)
         spoke = any(m["role"] == "user" for m in messages)
         record_attempt(brief, "talked" if spoke else "answered, silent", time.time() - started)
     finally:
         phone.hang_up()
+        if voice is not None and hasattr(voice, "forget"):
+            voice.forget(opening)
         log("Hung up.")
+
+
+def prepare_call(parts, opening: str):
+    t0 = time.time()
+    for part in parts:
+        if part is not None and hasattr(part, "prewarm"):
+            try:
+                part.prewarm()
+            except Exception:  # noqa: BLE001  warming up is only an optimisation
+                pass
+    voice = parts[2]
+    if voice is not None and hasattr(voice, "preload"):
+        voice.preload(opening)
+        log(f"Opening line ready ({time.time() - t0:.1f}s).")
 
 
 # ---------------------------------------------------------------- the service
@@ -483,7 +508,7 @@ def main():
     p.add_argument("--idle", type=float, default=float(os.environ.get("IDLE_SECONDS", "12")),
                    help="seconds of silence before Puja asks 'are you there?' (3 times = hang up)")
     agent.add_voice_args(p)
-    p.set_defaults(text=False, hello_wait=4)
+    p.set_defaults(text=False, hello_wait=float(os.environ.get("HELLO_WAIT", "2.5")))
     args = p.parse_args()
 
     if args.list_devices:
