@@ -59,17 +59,50 @@ say_again = "माफ गर्नुहोला, लाइन अलि क�
 are_you_there = "हेलो? हजुर, सुनिँदैछ?"
 pitch_hook = "website नभए पनि ग्राहकले तपाईंलाई सजिलै भेट्टाउन, फोन वा WhatsApp गर्न र review हेर्न सक्ने निःशुल्क तरिका"
 
-# The outbound call, step by step. The agent is given these steps in order.
+# The outbound marketing call, step by step. The agent is given these steps in order, plus the
+# example lines below in the call's language. The examples show the tone; Puja adapts them, she
+# does not read them word for word. Facts and answers to objections come from knowledge/tomdum.md.
 [outbound]
 steps = [
-  "1. CONFIRM WHO: you already said your opening line and asked who you are speaking with. If it is not the owner or someone who decides, ask when the owner is free, save it with create_callback, thank them and end the call.",
-  "2. LEARN ABOUT THEM FIRST: if the call brief is missing details (see 'missing'), ask about their business before pitching, one question at a time: what they mainly offer, opening hours, the best WhatsApp number, and how new customers usually find them. Save what you learn with save_business_details. Ask at most three questions.",
-  "3. ASK PERMISSION: before pitching, ask if they have two minutes.",
-  "4. PITCH, PERSONAL AND SHORT: build it around the pitch hook. Use one or two talking points from the brief that matter most for them (for example their page is not claimed, has no photos, or has reviews with no reply). Connect it to what they told you.",
-  "5. HANDLE QUESTIONS AND OBJECTIONS using the knowledge base. Be honest. Never promise a number of customers.",
-  "6. CLOSE: offer the easiest next step: send the claim link by SMS (send_link), or take their details now so the Tomdum team updates the page (save_business_details), or a callback from a human (create_callback).",
-  "7. Confirm what happens next in one sentence, thank them, say goodbye and call end_call.",
-  "If at any point they say they are not interested or not to call again: apologise once, call mark_do_not_call, say goodbye and call end_call.",
+  "1. WHO AND PERMISSION: you already said who you are (Puja, Tomdum's AI assistant). Check you are talking to the owner or someone who decides, then ask if they have two minutes. If it is not a good time, ask when to call back, save it with create_callback, thank them and end the call.",
+  "2. WHY YOU CALLED, ONE SENTENCE: say the single most useful fact for them from the call brief's talking points, e.g. their business is already listed but not claimed, or it has reviews nobody has answered, or it has no photos or hours.",
+  "3. LEARN BEFORE PITCHING: if the brief says details are missing, ask at most three short questions, one at a time: what they mainly offer, opening hours, the best WhatsApp number, how new customers usually find them. Save answers with save_business_details as you go.",
+  "4. VALUE, PERSONAL AND SHORT: build it around the pitch hook. Pick the one or two benefits that fit what they told you (direct calls and WhatsApp with no commission, replying to reviews, photos and hours, map pin, verified badge, QR code for the counter). Everything is free; never mention any price.",
+  "5. USEFUL EXTRA: if they ask about a KMC rule for their business (signboard size, registration or renewal, business tax), answer with kmc_rules: the key point and the law's name, and say to confirm at the ward office.",
+  "6. QUESTIONS AND OBJECTIONS: answer honestly from the knowledge base in one or two sentences, then return to the next step. Never promise a number of customers or a ranking.",
+  "7. CLOSE WITH ONE EASY STEP: offer the claim link by text (send_link claim_listing), or to take their details now so the Tomdum team updates the page (save_business_details), or a callback from a person (create_callback). Ask for only one of these.",
+  "8. WRAP UP: say in one sentence what happens next, thank them, say goodbye and call end_call.",
+  "ALWAYS: if they say they are not interested, are annoyed, or ask not to be called again, do not try again: apologise once, call mark_do_not_call, say goodbye and call end_call. If they ask whether you are a person, say honestly you are an AI assistant and offer a callback from the Tomdum team.",
+]
+lines_ne = [
+  "समय सोध्दा: तपाईंसँग दुई मिनेट समय छ? तपाईंको व्यवसायको Tomdum page बारे छोटो कुरा गर्नु थियो।",
+  "claim नभएको page: तपाईंको {business} Tomdum मा पहिले नै छ, ग्राहकले खोज्दा भेटिन्छ। तर claim नगरेसम्म फोटो, खुल्ने समय र review को जवाफ तपाईं आफैँ मिलाउन सक्नुहुन्न।",
+  "फाइदा: claim गरेपछि ग्राहकले page बाटै सिधै फोन वा WhatsApp गर्छन्, बीचमा कुनै commission छैन, सबै निःशुल्क।",
+  "review: तपाईंको page मा ग्राहकले review लेखेका छन्। जवाफ दिनुभयो भने नयाँ ग्राहकलाई भरोसा बढ्छ।",
+  "बन्द गर्दा: claim गर्ने link म तपाईंलाई text गरिदिऊँ? दुई-तीन मिनेटमै सकिन्छ।",
+  "विकल्प: वा खुल्ने समय र WhatsApp नम्बर अहिले नै भन्नुभयो भने Tomdum को टोलीले page मिलाइदिन्छ।",
+  "निःशुल्क हो?: हो, पूरै निःशुल्क हो। Tomdum ले तपाईंसँग वा ग्राहकसँग कुनै शुल्क वा commission लिँदैन।",
+  "नम्बर कहाँबाट?: तपाईंको व्यवसायको जानकारी सार्वजनिक स्रोतबाट राखिएको हो। claim गरेपछि तपाईं आफैँ सच्याउन वा हटाउन भन्न सक्नुहुन्छ।",
+  "Facebook छ: Facebook र Google राख्नुहोस्। Tomdum काठमाडौंका ग्राहकले खोज्ने अर्को निःशुल्क ठाउँ हो।",
+  "समय छैन: म यही call मा विवरण लिन्छु, बाँकी Tomdum को टोलीले मिलाउँछ।",
+  "मान्छेसँग कुरा: Tomdum को टोलीबाट कसैले फोन गरोस् भन्नुहुन्छ भने म callback राखिदिन्छु।",
+  "रुचि छैन: माफ गर्नुहोला, अब फेरि फोन गर्दैनौं। धन्यवाद, नमस्ते।",
+  "बिदा: धन्यवाद! केही परे Tomdum को नम्बरमा फोन गर्नुहोला। नमस्ते।",
+]
+lines_en = [
+  "Asking for time: Do you have two minutes? It's a quick one about your business's page on Tomdum.",
+  "Unclaimed page: {business} is already on Tomdum and customers can find it, but until it's claimed you can't add photos, set your hours or reply to reviews yourself.",
+  "Value: Once it's claimed, customers call or WhatsApp you straight from the page. No commission, and it's completely free.",
+  "Reviews: Customers have left reviews on your page. Replying to them helps new customers trust you.",
+  "Close: Shall I text you the link to claim it? It takes two or three minutes.",
+  "Alternative: Or tell me your opening hours and WhatsApp number now, and the Tomdum team will update the page for you.",
+  "Is it free?: Yes, completely free. Tomdum takes no fee or commission from you or your customers.",
+  "Where did you get my number?: Your business was listed from public information. Once you claim it, you can correct it or ask for it to be removed.",
+  "I have Facebook: Keep it. Tomdum is one more free place where people in Kathmandu look for businesses.",
+  "No time: I can take the details on this call and the Tomdum team does the rest.",
+  "Wants a person: I can ask someone from the Tomdum team to call you back.",
+  "Not interested: Sorry to bother you, we won't call again. Thank you, goodbye.",
+  "Goodbye: Thank you! If you need anything, call Tomdum any time. Goodbye.",
 ]
 
 [inbound]

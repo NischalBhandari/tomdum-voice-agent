@@ -394,6 +394,10 @@ def system_prompt(kind: str, lang: str, brief: dict | None = None) -> str:
     if kind == "outbound":
         parts.append(f"THIS CALL: you called {brief['name']}, listed on Tomdum. Steps:\n"
                      + "\n".join(SCRIPT["outbound"]["steps"]))
+        examples = SCRIPT["outbound"].get(f"lines_{lang}") or []
+        if examples:
+            parts.append("EXAMPLE LINES (the tone to use; adapt them, don't read them word for word):\n"
+                         + "\n".join("- " + l.replace("{business}", brief["name"]) for l in examples))
         parts.append("CALL BRIEF (what Tomdum knows about them):\n" + brief_for_prompt(brief))
     else:
         parts.append("THIS CALL: someone called Tomdum's number. You already greeted them. Steps:\n"

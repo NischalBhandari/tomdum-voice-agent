@@ -119,6 +119,18 @@ cd ../phone-bridge
 
 Android says "in a call" as soon as it starts dialing, so Puja checks the phone's detailed call state to know when they really pick up. Run `--watch` and dial out from the J2 by hand once: if you see `precise=3 (dialing)` change to `precise=1 (active)` when the other side answers, this works. If it shows `precise=not reported` and `telecom=-`, Puja instead waits for the other side to say hello, which a caller tune can confuse. Tell me what `--watch` shows and I'll adjust.
 
+### From the TomDum admin panel ("Call with Puja")
+
+While the service runs, it also listens on `127.0.0.1:8103` (never on the network) so the admin panel can queue a call.
+Set the same long random `PHONE_INTERNAL_KEY` in `phone-bridge/.env` and in `TomDum.com/apps/api/.env`, then restart both.
+In `/admin`, each business with a phone number gets a **Call** button: it shows earlier attempts and anything that
+would stop a call (do-not-call list, outside `CALL_HOURS`, called within `RECALL_DAYS`, already queued), and
+**Call now** queues it. The same checks run again when Puja dials. Who asked for each call is logged in
+`laptop-voice-test/outbound_requests.jsonl`; results stay in `outbound_calls.jsonl`.
+
+The marketing script Puja follows is `[outbound]` in `laptop-voice-test/call_script.toml`: the steps, plus
+example lines in Nepali (`lines_ne`) and English (`lines_en`) that set the tone. Edit them there; no code changes.
+
 ## ADB over Wi-Fi (no USB cable)
 
 The USB cable between the phone and the server can cause a ground loop: a buzz on Puja's voice that goes away when you unplug the USB. It can also drop out during calls. To avoid both, control the phone over Wi-Fi instead. The server can stay on its network cable, as long as the phone's Wi-Fi is on the same router.

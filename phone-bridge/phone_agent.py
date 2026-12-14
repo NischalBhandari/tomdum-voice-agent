@@ -15,16 +15,24 @@ call_script.toml, knowledge/ and the tools work the same here.
     python phone_agent.py --serve                    # answer every call; what the systemd service runs
     python phone_agent.py --outbound "Glow Salon"    # call one listed business (queued if the service runs)
 
+While --serve runs, a small private API on 127.0.0.1:8103 (PHONE_API_PORT) lets the TomDum admin panel
+queue a call ("Call with Puja"). It needs PHONE_INTERNAL_KEY in .env and runs the same checks as --outbound.
+
 Outbound calls only go to businesses listed on Tomdum, never to anyone on the do-not-call list,
 only inside CALL_HOURS, not twice within RECALL_DAYS, and Puja always says she is an AI assistant.
 """
 import argparse
 import fcntl
+import hmac
 import json
 import os
 import sys
+import threading
 import time
 import traceback
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -158,6 +166,131 @@ def next_queued():
     return job
 
 
+def queued_jobs() -> list[dict]:
+    QUEUE.mkdir(exist_ok=True)
+    out = []
+    for f in sorted(QUEUE.glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def queue_call(brief: dict, again: bool, by: str) -> int:
+    """Hand a call to the running service. Returns its place in the queue (1 = next)."""
+    QUEUE.mkdir(exist_ok=True)
+    target = brief.get("id") or brief["name"]
+    job = {"target": target, "again": again, "business": brief["name"], "by": by, "time": time.strftime("%Y-%m-%d %H:%M")}
+    tmp = QUEUE / f".{uuid.uuid4().hex}.tmp"  # write then rename, so the service never reads half a file
+    tmp.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    tmp.rename(QUEUE / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.json")
+    tomdum.append_jsonl("outbound_requests.jsonl", {"business_id": brief.get("id"), "business": brief["name"],
+                                                    "by": by, "again": again})
+    return len(queued_jobs())
+
+
+# ---------------------------------------------------------------- private API for the admin panel
+
+MAX_QUEUE = 20
+
+
+def call_api(phone: Phone):
+    """127.0.0.1-only API so the TomDum admin panel can queue calls. Off without PHONE_INTERNAL_KEY.
+
+    POST /call   {"business_id": "...", "again": false, "requested_by": "admin@..."}
+                 202 queued | 409 refused, with the reason (do-not-call, hours, called recently ...)
+    GET  /calls?business_id=...   recent attempts, do-not-call status, whether one is queued
+    GET  /health
+    """
+    key = os.environ.get("PHONE_INTERNAL_KEY", "")
+    port = int(os.environ.get("PHONE_API_PORT", "8103"))
+    if not key:
+        log("Call API off (no PHONE_INTERNAL_KEY in .env): the admin panel can't queue calls.")
+        return None
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: dict):
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorised(self) -> bool:
+            if hmac.compare_digest(self.headers.get("X-Internal-Key", ""), key):
+                return True
+            self._send(401, {"error": "wrong internal key"})
+            return False
+
+        def log_message(self, *_):  # keep the call log readable
+            pass
+
+        def _brief(self, business_id: str):
+            try:
+                return tomdum.get_brief(business_id), None
+            except SystemExit as e:
+                return None, str(e)
+
+        def do_GET(self):
+            if not self._authorised():
+                return
+            url = urlparse(self.path)
+            if url.path == "/health":
+                return self._send(200, {"ok": True, "phone_state": phone.state, "in_call_hours": in_call_hours(),
+                                        "call_hours": os.environ.get("CALL_HOURS", "10-18"),
+                                        "queued": len(queued_jobs())})
+            if url.path == "/calls":
+                bid = (parse_qs(url.query).get("business_id") or [""])[0]
+                if not bid:
+                    return self._send(400, {"error": "business_id is required"})
+                brief, err = self._brief(bid)
+                attempts = [{k: r.get(k) for k in ("time", "result", "seconds")}
+                            for r in tomdum.read_jsonl(CALLS_LOG) if r.get("business_id") == bid][-10:][::-1]
+                return self._send(200, {
+                    "attempts": attempts,
+                    "queued": any(j.get("target") == bid for j in queued_jobs()),
+                    "do_not_call": bool(brief and tomdum.on_do_not_call(brief)),
+                    "would_refuse": why_not_call(brief) if brief else err,
+                    "talking_points": (brief or {}).get("talking_points", []),
+                    "in_call_hours": in_call_hours()})
+            self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self._authorised():
+                return
+            if urlparse(self.path).path != "/call":
+                return self._send(404, {"error": "not found"})
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)) or b"{}")
+            except ValueError:
+                return self._send(400, {"error": "bad JSON"})
+            bid = str(body.get("business_id") or "").strip()
+            if not bid:
+                return self._send(400, {"error": "business_id is required"})
+            brief, err = self._brief(bid)
+            if not brief:
+                return self._send(404, {"queued": False, "reason": err})
+            again = body.get("again") is True
+            reason = why_not_call(brief, again)  # the same checks as --outbound, and again when it dials
+            if not reason and any(j.get("target") == (brief.get("id") or brief["name"]) for j in queued_jobs()):
+                reason = f"{brief['name']} is already waiting in the queue"
+            if not reason and len(queued_jobs()) >= MAX_QUEUE:
+                reason = f"the queue is full ({MAX_QUEUE} calls); try again later"
+            if reason:
+                return self._send(409, {"queued": False, "reason": reason})
+            pos = queue_call(brief, again, str(body.get("requested_by") or "admin panel")[:100])
+            log(f"Call to {brief['name']} queued from the admin panel (position {pos}).")
+            self._send(202, {"queued": True, "position": pos, "business": brief["name"],
+                             "busy": phone.state != IDLE})
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True, name="call-api").start()
+    log(f"Call API on 127.0.0.1:{port} (admin panel 'Call with Puja').")
+    return server
+
+
 def serve(args, lang: str):
     lock = take_lock(wait=False)
     if lock is None:
@@ -167,6 +300,8 @@ def serve(args, lang: str):
     log(f"Phone: {phone.check()}")
     phone.watch()
     parts = agent.make_parts(args, lang)
+    if not args.once:
+        call_api(phone)
     log("Puja is ready. Waiting for calls." + (" (one call, then exit)" if args.once else ""))
     while True:
         try:
@@ -209,8 +344,7 @@ def outbound(args, lang: str):
     lock = take_lock(wait=False)
     if lock is None:  # the service owns the phone: hand the call to it
         QUEUE.mkdir(exist_ok=True)
-        job = QUEUE / f"{time.strftime('%Y%m%d-%H%M%S')}.json"
-        job.write_text(json.dumps({"target": brief.get("id") or brief["name"], "again": args.again}), encoding="utf-8")
+        queue_call(brief, args.again, "command line")
         print("The phone service is running, so the call is queued; it dials when the line is free.\n"
               "Follow it with:  journalctl -u tomdum-phone -f")
         return
