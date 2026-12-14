@@ -716,8 +716,9 @@ def make_router(tools, run_tool, ctx: int = 6144, ollama_url: str = "", ollama_m
                 print("  (no GEMINI_API_KEY: Gemini left out of the router)")
                 continue
             g = make_llm("gemini", tools, run_tool, "", "", ctx)
-            if len(order) > 1:  # there's a backup, so don't spend long on Gemini's own retries
-                g.budget = float(os.environ.get("GEMINI_BUDGET", "8"))
+            if len(order) > 1:  # there's a backup, so don't spend long on Gemini's own retries:
+                # on a call, 3.5 s of silence is already long; the laptop answers instead
+                g.budget = float(os.environ.get("GEMINI_BUDGET", "3.5"))
             backends.append(Backend("gemini", g))
         elif name in ("laptop", "ollama"):
             probe = OllamaProbe(url, model)

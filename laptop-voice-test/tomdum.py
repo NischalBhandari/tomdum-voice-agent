@@ -25,6 +25,10 @@ SEARCH_URL = os.environ.get("TOMDUM_SEARCH_URL", "http://192.168.0.50:8100")
 SEARCH_KEY = os.environ.get("TOMDUM_SEARCH_KEY", "")
 BRIEF_URL = os.environ.get("TOMDUM_BRIEF_URL", "http://192.168.0.50:8101")
 BRIEF_KEY = os.environ.get("TOMDUM_BRIEF_KEY", "")
+# KMC business-rule answers (kmc_rag /ask on the .51 server, LAN only). Empty = tool says "ask the ward office".
+KMC_URL = os.environ.get("TOMDUM_KMC_URL", "http://192.168.0.51:8766")
+KMC_KEY = os.environ.get("TOMDUM_KMC_KEY", "")
+KMC_TIMEOUT = float(os.environ.get("TOMDUM_KMC_TIMEOUT", "6"))
 
 LINKS = {
     "add_listing": "https://tomdum.com/business",
@@ -32,6 +36,7 @@ LINKS = {
     "write_review": "https://tomdum.com/review/new",
     "get_quotes": "https://tomdum.com/quotes",
     "their_page": None,  # filled in from the call brief
+    "law_source": None,  # the law page behind the last kmc_rules answer
 }
 
 CURRENT_CALL = {}  # who we are talking to: business id/name/phone/url, set at the start of a call
@@ -193,13 +198,51 @@ def save_business_details(business_name: str = "", is_new: bool = False, owner_n
 
 
 def send_link(link: str, phone: str = "", **_) -> dict:
-    url = CURRENT_CALL.get("url") if link == "their_page" else LINKS.get(link)
+    if link == "their_page":
+        url = CURRENT_CALL.get("url")
+    elif link == "law_source":
+        url = CURRENT_CALL.get("kmc_source")
+        if not url:
+            return {"error": "no law to send yet: answer with kmc_rules first"}
+    else:
+        url = LINKS.get(link)
     if not url:
         return {"error": f"unknown link {link}"}
+    text = f"Tomdum: {url}"
+    if link == "law_source":
+        text = f"Tomdum: {CURRENT_CALL.get('kmc_law', 'KMC rule')} - {url} (general info, confirm at your ward office)"
     # Simulation: on the real phone this becomes an SMS sent through the Galaxy J2 over ADB.
-    append_jsonl("sms_outbox.jsonl", {"to": phone or CURRENT_CALL.get("phone") or "(caller)",
-                                      "text": f"Tomdum: {url}"})
+    append_jsonl("sms_outbox.jsonl", {"to": phone or CURRENT_CALL.get("phone") or "(caller)", "text": text})
     return {"sent": True}
+
+
+def ask_kmc(question: str, lang: str = "en") -> dict:
+    """One KMC business-rule question -> a short answer from kmc_rag's /ask (in-force law, with warnings).
+    Pure function (no call state), so the website brain can share it."""
+    fallback = {"found": False, "say": "I can't check the KMC rules right now. Please ask your ward office."
+                if lang != "ne" else "अहिले KMC का नियम हेर्न सकिनँ। कृपया आफ्नो वडा कार्यालयमा सोध्नुहोला।"}
+    if not KMC_URL or len(question.strip()) < 2:
+        return fallback
+    try:
+        r = requests.get(f"{KMC_URL.rstrip('/')}/ask", params={"q": question.strip()[:300], "lang": lang},
+                         headers={"X-API-Key": KMC_KEY} if KMC_KEY else {}, timeout=KMC_TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+    except (requests.RequestException, ValueError) as e:
+        print(f"  [KMC rules unavailable ({e.__class__.__name__})]")
+        return fallback
+    keep = ("found", "say", "law", "provision", "key_number", "status", "warnings", "source_url")
+    return {k: data[k] for k in keep if data.get(k) not in (None, "", [])}
+
+
+def kmc_rules(question: str, lang: str = "en", **_) -> dict:
+    """Phone version: remembers the law's page so send_link('law_source') can text it."""
+    out = ask_kmc(question, lang)
+    if out.get("source_url"):
+        CURRENT_CALL.update(kmc_source=out["source_url"], kmc_law=out.get("law", "KMC rule"))
+        out["can_text_source"] = True
+    out.pop("source_url", None)  # never read a web address aloud
+    return out
 
 
 def create_callback(reason: str, name: str = "", phone: str = "", when: str = "", **_) -> dict:
@@ -242,6 +285,13 @@ TOOLS = [
         {"link": {"type": "string", "enum": list(LINKS)},
          "phone": {"type": "string", "description": "number to text; leave empty for the number we called"}},
         ["link"]),
+    _fn("kmc_rules",
+        "Look up a Kathmandu Metropolitan City (KMC) business rule in the official laws, e.g. signboard size, "
+        "business registration or renewal, business tax, footpath use, opening a shop. Returns a short answer "
+        "with the law's name and any warning. General information only.",
+        {"question": {"type": "string", "description": "the caller's question, in their own words"},
+         "lang": {"type": "string", "enum": ["en", "ne"], "description": "language you are speaking"}},
+        ["question"]),
     _fn("create_callback", "Save a request for a human from Tomdum to call back.",
         {"name": S, "phone": S, "when": {"type": "string", "description": "when to call, as they said it"},
          "reason": S}, ["reason"]),
@@ -252,7 +302,8 @@ TOOLS = [
 
 TOOL_FUNCS = {"search_businesses": search_businesses, "lookup_business": lookup_business,
               "save_business_details": save_business_details, "send_link": send_link,
-              "create_callback": create_callback, "mark_do_not_call": mark_do_not_call}
+              "create_callback": create_callback, "mark_do_not_call": mark_do_not_call,
+              "kmc_rules": kmc_rules}
 
 
 def run_tool(name: str, args: dict):
@@ -323,6 +374,11 @@ How to talk on this phone call:
 - Only state facts from the knowledge base, the call brief or tool results. Never invent prices, features,
   businesses or numbers. If you don't know, say so and offer a callback from the Tomdum team.
 - Tool inputs (searches, saved details) should be in English, even when you speak Nepali.
+- For questions about KMC rules for a business (signboards, registration, business tax, footpaths...), call
+  kmc_rules. Say only the key number and the law's name in one or two sentences, pass on any warning (for
+  example that a law was replaced), and always add that they should confirm at their ward office. This is
+  general information, not legal advice. If it found nothing, say so and suggest the ward office. Offer to
+  text the law's page with send_link "law_source".
 - When the call is finished, say a short goodbye and call end_call."""
 
 

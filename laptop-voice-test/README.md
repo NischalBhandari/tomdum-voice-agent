@@ -32,6 +32,7 @@ With the keys in `.env`, the defaults use the cloud parts, **with the local part
 | Tool | What it does |
 | --- | --- |
 | `save_business_details` | Saves everything the owner said (hours, WhatsApp, services, owner name...) to `onboarding_leads.jsonl` for your team |
+| `kmc_rules` | Answers a KMC business-rule question (signboard size, registration, business tax...) from kmc_rag's `/ask` on 192.168.0.51:8766: key number, law name, warnings, "confirm at the ward office". `send_link law_source` texts the law's page |
 | `send_link` | "Texts" the claim, add-listing, review or quotes link (saved to `sms_outbox.jsonl`; a real SMS once the phone is connected) |
 | `lookup_business` | Inbound: finds the caller's own business and its call brief |
 | `search_businesses` | Finds businesses for a customer (vector search on the server) |
@@ -82,7 +83,7 @@ Puja uses the best part that's working right now and switches by herself, so a w
 | Ears | ElevenLabs Scribe | Whisper `large-v3-turbo` on the laptop GPU (loaded the first time it's needed, ~1 GB VRAM) | after 60 s |
 | Voice | ElevenLabs | Piper Nepali voice on the CPU (`LOCAL_TTS`), sentence by sentence | after 60 s |
 
-How it decides, in plain words: before each reply it skips anything that failed recently, and it asks the laptop "are you there, do you have the model?" (a 1.5-second check, repeated at most every 15 seconds). It tries Gemini for at most 8 seconds (`GEMINI_BUDGET`). If Gemini fails before saying anything, the laptop answers the same turn. If it fails halfway through a sentence, those words can't be taken back, so Puja asks the caller to repeat. While Gemini is being tried, the laptop model is already being loaded into the GPU, so it's ready if needed.
+How it decides, in plain words: before each reply it skips anything that failed recently, and it asks the laptop "are you there, do you have the model?" (a 1.5-second check, repeated at most every 15 seconds). It tries Gemini for at most 3.5 seconds (`GEMINI_BUDGET`; the website's typed chat uses `GEMINI_CHAT_BUDGET`, 8 seconds). If Gemini fails before saying anything, the laptop answers the same turn. If it fails halfway through a sentence, those words can't be taken back, so Puja asks the caller to repeat. While Gemini is being tried, the laptop model is already being loaded into the GPU, so it's ready if needed.
 
 **Be honest with yourself about the backups.** They keep a call alive. They don't sound like Puja on a good day:
 

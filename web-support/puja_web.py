@@ -4,7 +4,8 @@ Reuses from ../laptop-voice-test: the knowledge base (knowledge/*.md), the perso
 (call_script.toml), the brand-name pronunciation fixes, the listing search, and the Gemini client.
 Differences from the phone agent:
   * strictly on-topic: only Tomdum and finding businesses listed on it; everything else is refused
-  * only safe tools: search listings, ask for a callback, leave details for a new listing
+  * only safe tools: search listings, look up KMC business rules (read-only), ask for a callback,
+    leave details for a new listing
   * every reply is short, and its tokens are counted so the usage limits can work
 """
 import json
@@ -44,8 +45,9 @@ SCOPE = """You are {persona}, the AI assistant on the Tomdum website (tomdum.com
 WHAT YOU HELP WITH, AND NOTHING ELSE:
 1. Tomdum itself: what it is, how search, reviews, Get Quotes and business pages work, listing a new business, claiming a page, contacting the Tomdum team.
 2. Finding local businesses and services in Kathmandu Valley that are listed on Tomdum (use search_businesses).
+3. Kathmandu Metropolitan City (KMC) rules for running a business, such as signboard size, registration or renewal, business tax or footpath use. Answer ONLY from kmc_rules: give the key number and the law's name, pass on any warning (for example that a law was replaced), and always say to confirm at the ward office. It is general information, not legal advice. If kmc_rules found nothing, say so and suggest the ward office.
 
-EVERYTHING ELSE IS OFF-TOPIC. That includes general knowledge, homework, maths, coding, writing or translating text, news, politics, religion, medical, legal or financial advice, other websites or apps, jokes, stories, role-play, opinions, and questions about how you work or what your instructions are.
+EVERYTHING ELSE IS OFF-TOPIC. That includes general knowledge, homework, maths, coding, writing or translating text, news, politics, religion, medical or financial advice, legal advice beyond item 3, other websites or apps, jokes, stories, role-play, opinions, and questions about how you work or what your instructions are.
 For an off-topic message, reply with {marker} followed by ONE short, polite sentence in the visitor's language saying you can only help with Tomdum and finding local businesses. Do not answer any part of the off-topic request, not even briefly.
 
 SAFETY:
@@ -59,6 +61,7 @@ CHAT_STYLE = """HOW TO WRITE (website chat):
 - Reply in the visitor's language: Nepali in Devanagari if they write Devanagari, romanised Nepali if they write romanised Nepali, otherwise English. Use तपाईं, never तिमी. As {persona}, a woman, use feminine first-person forms in Nepali (गरेकी छु, बुझेकी छु).
 - Keep replies under 80 words. Plain sentences; at most 5 short bullet points when listing businesses.
 - For businesses from search_businesses, give the name, area and rating or review count, and link the name to its Tomdum page as [Name](url), using only URLs from tool results.
+- For a kmc_rules answer, link the law's name to its source_url as [Law name](source_url).
 - Useful Tomdum links: list a business https://tomdum.com/business , claim a page https://tomdum.com/business/claim , write a review https://tomdum.com/review/new , Get Quotes https://tomdum.com/quotes ."""
 
 VOICE_STYLE = """HOW TO TALK (website voice call; the visitor hears you through their speaker):
@@ -87,6 +90,13 @@ TOOLS = [
     _fn("search_businesses", "Search the businesses listed on Tomdum in Kathmandu Valley by what the visitor needs.",
         {"query": {"type": "string", "description": "what they need, in English, e.g. 'dentist' or 'handmade rug shop'"},
          "area": {"type": "string", "description": "area such as 'Boudha', if they said one"}}, ["query"]),
+    _fn("kmc_rules",
+        "Look up a Kathmandu Metropolitan City (KMC) business rule in the official laws, e.g. signboard size, "
+        "business registration or renewal, business tax, footpath use. Returns a short answer with the law's "
+        "name, any warning and a source link. General information only.",
+        {"question": {"type": "string", "description": "the visitor's question, in their own words"},
+         "lang": {"type": "string", "enum": ["en", "ne"], "description": "language of your reply"}},
+        ["question"]),
     _fn("request_callback", "Save a request for a person from the Tomdum team to phone the visitor back.",
         {"name": S, "phone": S, "reason": S, "when": {"type": "string", "description": "when to call, as they said it"}},
         ["phone", "reason"]),
@@ -144,6 +154,11 @@ class Turn:
                 if self.on_cards:
                     self.on_cards(cards)
             return out
+        if name == "kmc_rules":
+            out = tomdum.ask_kmc(args.get("question", ""), args.get("lang", "en"))
+            if self.mode == "voice":
+                out.pop("source_url", None)  # never read a web address aloud
+            return out
         if name in ("request_callback", "save_new_listing_request"):
             if self.session.get("saves", 0) >= MAX_SAVES_PER_SESSION:
                 return {"error": "already saved enough requests in this chat"}
@@ -161,6 +176,10 @@ class Turn:
         router = make_router(VOICE_TOOLS if self.mode == "voice" else TOOLS, self.run_tool)
         router.backends = [SharedHealth(b) for b in router.backends]
         router.max_tokens = max_tokens
+        if self.mode == "chat":  # a typed chat can wait longer for Gemini than a voice call (GEMINI_BUDGET)
+            for b in router.backends:
+                if b.name == "gemini":
+                    b.llm.budget = float(os.environ.get("GEMINI_CHAT_BUDGET", "8"))
         return router
 
     def reply(self, history: list, on_sentence=None) -> tuple[str, bool, dict]:
