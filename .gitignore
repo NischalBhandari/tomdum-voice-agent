@@ -42,3 +42,8 @@ desktop.ini
 outbound_calls.jsonl
 phone-bridge/queue/
 .phone.lock
+
+# Puja settings changed from the admin panel (server state, not code)
+puja_settings.json
+puja_settings.tmp
+outbound_requests.jsonl

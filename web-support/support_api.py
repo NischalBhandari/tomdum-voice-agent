@@ -7,6 +7,7 @@ asks this service for Puja's answers. This service only thinks and speaks:
     POST /internal/chat    {session, ip, lang, history, message} -> {reply, off_topic, cards, usage}
     WS   /internal/voice?session=&lang=&max_seconds=&idle_seconds=   browser voice call, spliced through by apps/api
     GET  /health           keys present + brain (Gemini / laptop) status
+    GET/PUT /internal/settings   Puja's switches from the admin panel (see ../laptop-voice-test/puja_settings.py)
 
 Both /internal routes need the header X-Internal-Key = SUPPORT_INTERNAL_KEY (the same value as in
 apps/api/.env). Listen on 127.0.0.1 only:   uvicorn support_api:app --host 127.0.0.1 --port 8102
@@ -31,6 +32,7 @@ from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconne
 from pydantic import BaseModel, Field  # noqa: E402
 
 import puja_web  # noqa: E402
+from puja_web import puja_settings  # noqa: E402
 
 app = FastAPI(title="Puja brain (website)", docs_url=None, redoc_url=None, openapi_url=None)
 INTERNAL_KEY = os.environ.get("SUPPORT_INTERNAL_KEY", "")
@@ -47,7 +49,36 @@ def key_ok(key: str | None) -> bool:
 def health():
     return {"ok": True, "internal_key": bool(INTERNAL_KEY), "gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
             "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")),
-            "search_url": puja_web.tomdum.SEARCH_URL, "brains": puja_web.brain_status()}
+            "search_url": puja_web.tomdum.SEARCH_URL, "brains": puja_web.brain_status(),
+            "voice_mode": puja_settings.website_voice_mode()}
+
+
+# ---------- settings (admin panel) ----------
+
+def settings_view() -> dict:
+    s = puja_settings.load()
+    return {**s, "website_voice_mode": puja_settings.website_voice_mode(s),
+            "elevenlabs_ready": bool(os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")),
+            "gemini_ready": bool(os.environ.get("GEMINI_API_KEY"))}
+
+
+@app.get("/internal/settings")
+def get_settings(x_internal_key: str | None = Header(None)):
+    if not key_ok(x_internal_key):
+        raise HTTPException(403, "forbidden")
+    return settings_view()
+
+
+@app.put("/internal/settings")
+def put_settings(body: dict, x_internal_key: str | None = Header(None)):
+    if not key_ok(x_internal_key):
+        raise HTTPException(403, "forbidden")
+    try:
+        puja_settings.save({k: v for k, v in body.items() if k in puja_settings.DEFAULTS})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    print(f"[settings] {puja_settings.load()}")
+    return settings_view()
 
 
 # ---------- chat ----------
@@ -69,6 +100,8 @@ class ChatBody(BaseModel):
 def chat(body: ChatBody, x_internal_key: str | None = Header(None)):
     if not key_ok(x_internal_key):
         raise HTTPException(403, "forbidden")
+    if not puja_settings.load()["website_chat"]:
+        raise HTTPException(503, "chat switched off")
     history = [{"role": "system", "content": puja_web.system_prompt("chat", body.lang)}]
     history += [{"role": m.role, "content": m.content} for m in body.history]
     history.append({"role": "user", "content": body.message[:MAX_CHARS]})
@@ -131,6 +164,38 @@ async def tts(client: httpx.AsyncClient, text: str, lang: str):
         return
 
 
+class LocalVoices:
+    """Free mode with free_voice=local: Whisper (on this server's CPU) listens, piper speaks. Loaded on
+    the first such call and kept. Slower and more robotic than ElevenLabs, but costs nothing."""
+    _inst = None
+    _lock = asyncio.Lock()
+
+    @classmethod
+    async def get(cls) -> "LocalVoices":
+        async with cls._lock:
+            if cls._inst is None:
+                cls._inst = await asyncio.to_thread(cls)
+            return cls._inst
+
+    def __init__(self):
+        import speech  # ../laptop-voice-test/speech.py (puja_web put it on the path)
+        self.speech = speech
+        self.mouth = speech.make_local_tts()
+        if self.mouth is None:
+            raise RuntimeError("no local voice (install piper-tts in this venv, or set LOCAL_TTS)")
+        self.ears = speech.SpeechToText(os.environ.get("WEB_LOCAL_STT_MODEL", "small"))
+
+    async def stt(self, pcm: bytes, lang: str) -> str:
+        audio = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+        return await asyncio.to_thread(self.ears.transcribe, audio, lang)
+
+    async def tts(self, text: str):
+        audio, rate = await asyncio.to_thread(self.mouth.synth, text)
+        pcm = (np.clip(self.speech.resample(audio, rate, OUT_RATE), -1, 1) * 32767).astype("<i2").tobytes()
+        for i in range(0, len(pcm), 9600):
+            yield pcm[i:i + 9600]
+
+
 class Call:
     """One browser voice call. Half-duplex: Puja listens, thinks, speaks; the widget mutes the mic while she
     speaks and sends {"type": "listening"} when her audio has finished playing."""
@@ -148,6 +213,7 @@ class Call:
         self.client = httpx.AsyncClient()
         self.pending = {}  # usage not yet reported to the website
         self.stop = None   # (reason, message) when the website says the call must end
+        self.local = None  # LocalVoices in free mode with local voices, else ElevenLabs
         self.threshold = float(os.environ.get("VOICE_MIN_LEVEL", "0.02"))
         self.end_silence = float(os.environ.get("END_OF_TURN_SILENCE", "0.7"))
 
@@ -188,20 +254,25 @@ class Call:
             first = False
             spoken = puja_web.tomdum.for_voice(s, self.lang)
             chars += len(spoken)
-            async for pcm in tts(self.client, spoken, self.lang):
+            async for pcm in self.speak(spoken):
                 await self.ws.send_bytes(pcm)
-        self.count(tts_chars=chars)
+        if not self.local:  # local voices cost nothing
+            self.count(tts_chars=chars)
         await self.send(type="speech_end")
+
+    def speak(self, text: str):
+        return self.local.tts(text) if self.local else tts(self.client, text, self.lang)
 
     async def greet(self):
         await self.set_state("speaking")
         text = puja_web.GREETING["voice"][self.lang]
         await self.send(type="transcript", role="assistant", text=text)
-        key = f"{self.lang}:{os.environ.get('ELEVENLABS_VOICE_ID')}"
+        key = f"{self.lang}:{'local' if self.local else os.environ.get('ELEVENLABS_VOICE_ID')}"
         if key not in GREETING_AUDIO:
             spoken = puja_web.tomdum.for_voice(text, self.lang)
-            GREETING_AUDIO[key] = b"".join([p async for p in tts(self.client, spoken, self.lang)])
-            self.count(tts_chars=len(spoken))
+            GREETING_AUDIO[key] = b"".join([p async for p in self.speak(spoken)])
+            if not self.local:
+                self.count(tts_chars=len(spoken))
         audio = GREETING_AUDIO[key]
         for i in range(0, len(audio), 9600):
             await self.ws.send_bytes(audio[i:i + 9600])
@@ -210,8 +281,11 @@ class Call:
     async def answer(self, pcm: bytes) -> bool:
         """One turn. Returns True when the call should end."""
         await self.set_state("thinking")
-        text = await stt(self.client, pcm, self.lang)
-        self.count(stt_seconds=round(len(pcm) / 2 / IN_RATE, 2))
+        if self.local:
+            text = await self.local.stt(pcm, self.lang)
+        else:
+            text = await stt(self.client, pcm, self.lang)
+            self.count(stt_seconds=round(len(pcm) / 2 / IN_RATE, 2))
         text = puja_web.tomdum.fix_heard(text)
         if len(text.strip()) < 2:
             await self.set_state("listening")
@@ -309,11 +383,24 @@ async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds:
         await ws.close(code=1008)
         return
     await ws.accept()
-    if not (os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")):
-        await ws.send_text(json.dumps({"type": "end", "reason": "voice_off", "message": "Voice calls aren't set up yet."}))
+
+    async def refuse(message: str):
+        await ws.send_text(json.dumps({"type": "end", "reason": "voice_off", "message": message}))
         await ws.close()
-        return
+
+    mode = puja_settings.website_voice_mode()
+    if mode == "off":
+        return await refuse("Voice calls are switched off right now. Please use the chat.")
+    if mode == "elevenlabs" and not (os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")):
+        return await refuse("Voice calls aren't set up yet.")
     call = Call(ws, session, lang, min(max_seconds, 900), min(idle_seconds, 300))
+    if mode == "local":
+        try:
+            call.local = await LocalVoices.get()
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] local voices unavailable: {e}")
+            await call.client.aclose()
+            return await refuse("Voice calls aren't available right now. Please use the chat.")
     reason = "error"
     try:
         reason = await call.run()

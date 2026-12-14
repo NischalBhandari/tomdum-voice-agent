@@ -416,6 +416,7 @@ class ElevenLabsVoice:
         self._turn_start = None
         self._cache = {}          # text -> audio, for short phrases said again and again ("हजुर")
         self.backup = None        # a local synth (piper/mms) used when ElevenLabs fails; set by make_voice
+        self.force_backup = False  # free mode (admin panel): speak with the local synth only
         self.breaker = Breaker("ElevenLabs voice")
         from llm import KeptConnection
         self.conn = KeptConnection()
@@ -466,6 +467,8 @@ class ElevenLabsVoice:
         for p in phrases:
             if p and p not in self._cache:
                 try:
+                    if self.force_backup and self.backup:
+                        raise RuntimeError("free mode: local voice")
                     self._cache[p] = self.synth(p)
                 except Exception as e:
                     print(f"  [could not prepare '{p}': {e}]")
@@ -496,7 +499,7 @@ class ElevenLabsVoice:
                     out = LineOut(self.RATE)
                 if text in self._cache:  # "हजुर" etc.: not counted as the answer's first sound
                     out.write((self._cache[text] * 32767).astype("<i2").tobytes())
-                elif self.backup and not self.breaker.up():
+                elif self.backup and (self.force_backup or not self.breaker.up()):
                     self._say_backup(out, text)
                 else:
                     for pcm in self.stream_chunks(text):
@@ -655,6 +658,7 @@ class FallbackSTT:
         self.primary, self.language = primary, language
         self.size = os.environ.get("LOCAL_STT_MODEL", "large-v3-turbo")
         self.backup, self.breaker = None, Breaker("ElevenLabs speech-to-text")
+        self.force_local = False  # free mode (admin panel): Whisper only
         if os.environ.get("LOCAL_STT_PRELOAD") == "1":
             import threading
             threading.Thread(target=self._load, daemon=True).start()
@@ -670,7 +674,7 @@ class FallbackSTT:
             self.primary.prewarm()
 
     def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
-        if self.breaker.up():
+        if not self.force_local and self.breaker.up():
             try:
                 text = self.primary.transcribe(audio, language)
                 self.breaker.worked()

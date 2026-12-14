@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE.parent / "laptop-voice-test"))
 
 import requests  # noqa: E402
 
+import puja_settings  # noqa: E402  (admin panel switches: free / demo brain)
 import tomdum  # noqa: E402  (knowledge base, call_script.toml, pronunciation)
 from llm import Backend, make_router  # noqa: E402
 
@@ -175,6 +176,8 @@ class Turn:
         each backend with every other chat and call, so a failed Gemini is skipped site-wide."""
         router = make_router(VOICE_TOOLS if self.mode == "voice" else TOOLS, self.run_tool)
         router.backends = [SharedHealth(b) for b in router.backends]
+        # Free mode (admin panel): the laptop brain first, Gemini only when it is down
+        puja_settings.apply_brain_order(router, puja_settings.load()["website_mode"])
         router.max_tokens = max_tokens
         if self.mode == "chat":  # a typed chat can wait longer for Gemini than a voice call (GEMINI_BUDGET)
             for b in router.backends:

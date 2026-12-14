@@ -42,6 +42,7 @@ sys.path.insert(0, str(AGENT_DIR))
 
 import agent  # noqa: E402  (loads .env)
 import speech  # noqa: E402
+import puja_settings  # noqa: E402  (admin panel switches)
 import tomdum  # noqa: E402
 from phone import IDLE, IN_CALL, RINGING, Phone, PhoneError, clean_number  # noqa: E402
 
@@ -89,9 +90,23 @@ def record_attempt(brief: dict, result: str, seconds: float = 0):
 
 # ---------------------------------------------------------------- one call
 
+def apply_mode(parts) -> str:
+    """Free / demo from the admin panel, applied at the start of every call. Free: the laptop brain
+    first (Gemini only if it is down), piper's voice and Whisper's ears instead of ElevenLabs."""
+    mode = puja_settings.load()["phone_mode"]
+    llm, stt, voice = parts
+    puja_settings.apply_brain_order(llm, mode)
+    free = mode == "free"
+    if hasattr(voice, "force_backup"):
+        voice.force_backup = free and getattr(voice, "backup", None) is not None
+    if hasattr(stt, "force_local"):
+        stt.force_local = free
+    return mode
+
+
 def handle_incoming(phone: Phone, parts, args, lang: str):
     number = phone.number
-    log(f"Incoming call from {number or 'a hidden number'}")
+    log(f"Incoming call from {number or 'a hidden number'} ({apply_mode(parts)} mode)")
     time.sleep(args.ring_delay)  # let it ring a moment, like a person picking up
     if phone.read()["state"] != RINGING:
         log("It stopped ringing before we answered.")
@@ -135,6 +150,7 @@ def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, i
     # Get everything ready while it rings: the opening line's audio (ElevenLabs, or piper if that
     # fails) and warm connections to Gemini, ElevenLabs and speech-to-text, so Puja speaks the
     # moment they say hello instead of waiting for the voice to be made.
+    log(f"{apply_mode(parts).capitalize()} mode for this call.")
     opening = tomdum.for_voice(tomdum.opening_line("outbound", lang, brief), lang)
     voice = parts[2]
     ready = threading.Thread(target=prepare_call, args=(parts, opening), daemon=True)
@@ -317,6 +333,8 @@ def call_api(phone: Phone):
                 return self._send(404, {"queued": False, "reason": err})
             again = body.get("again") is True
             reason = why_not_call(brief, again)  # the same checks as --outbound, and again when it dials
+            if not reason and not puja_settings.load()["phone"]:
+                reason = "the phone agent is switched off in Puja settings"
             if not reason and any(j.get("target") == (brief.get("id") or brief["name"]) for j in queued_jobs()):
                 reason = f"{brief['name']} is already waiting in the queue"
             if not reason and len(queued_jobs()) >= MAX_QUEUE:
@@ -346,8 +364,17 @@ def serve(args, lang: str):
     if not args.once:
         call_api(phone)
     log("Puja is ready. Waiting for calls." + (" (one call, then exit)" if args.once else ""))
+    was_on = True
     while True:
         try:
+            on = puja_settings.load()["phone"]
+            if on != was_on:
+                log("Switched " + ("on" if on else "off: calls ring through to a person, queued calls wait")
+                    + " from the admin panel.")
+                was_on = on
+            if not on:
+                time.sleep(0.5)
+                continue
             if phone.state == RINGING:
                 handle_incoming(phone, parts, args, lang)
                 if args.once:
