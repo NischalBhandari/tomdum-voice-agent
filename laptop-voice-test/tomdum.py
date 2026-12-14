@@ -69,8 +69,25 @@ def _brief_from_json(name: str) -> dict | None:
     return None
 
 
+def brief_from_admin(info: dict) -> dict:
+    """A thin brief from the details the TomDum admin panel sends with a "Call with Puja" request,
+    used when the call-brief API can't be reached."""
+    missing = [k for k, have in (("description", info.get("has_description")), ("photos", info.get("has_photos")),
+                                 ("opening hours", info.get("has_hours"))) if have is False]
+    pts = []
+    if info.get("claimed") is False:
+        pts.append(f"{info['name']} already has a free Tomdum page, but nobody has claimed it yet.")
+    if missing:
+        pts.append("Their page has no " + " or ".join(missing) + " yet.")
+    return {"id": info.get("id"), "name": info["name"], "url": info.get("url"), "category": info.get("category"),
+            "area": info.get("area"), "claimed": info.get("claimed"), "verified": info.get("verified"),
+            "phone": info.get("phone"), "missing": missing, "reviews": {"count": info.get("reviews", 0)},
+            "talking_points": pts, "source": "TomDum admin panel (call-brief API unreachable, few details)"}
+
+
 def get_brief(name_or_id: str) -> dict:
     """Ask the server's brief API; fall back to businesses.json. Raises SystemExit if not found."""
+    api_down = ""
     if BRIEF_URL:
         try:
             r = requests.get(f"{BRIEF_URL.rstrip('/')}/brief", params={"name": name_or_id}, timeout=8,
@@ -86,9 +103,10 @@ def get_brief(name_or_id: str) -> dict:
             return data
         except requests.RequestException as e:
             print(f"  [brief API unavailable ({e.__class__.__name__}), using businesses.json]")
+            api_down = f" (the call-brief API at {BRIEF_URL} is not reachable: start it, see call-brief/README.md)"
     brief = _brief_from_json(name_or_id)
     if not brief:
-        raise SystemExit(f"No business matching '{name_or_id}' in businesses.json")
+        raise SystemExit(f"No business matching '{name_or_id}' in businesses.json{api_down}")
     return brief
 
 

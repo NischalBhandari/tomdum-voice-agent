@@ -111,8 +111,19 @@ def handle_incoming(phone: Phone, parts, args, lang: str):
         log("Call finished. Waiting for the next one.")
 
 
-def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool):
-    brief = tomdum.get_brief(target)
+def find_brief(target: str, info: dict | None = None) -> dict:
+    """The call brief from the brief API (or businesses.json); if neither knows the business and the
+    admin panel sent its details, a thin brief from those. Raises SystemExit if nothing works."""
+    try:
+        return tomdum.get_brief(target)
+    except SystemExit:
+        if info and info.get("name") and info.get("id") == target:
+            return tomdum.brief_from_admin(info)
+        raise
+
+
+def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, info: dict | None = None):
+    brief = find_brief(target, info)
     reason = why_not_call(brief, again)
     if reason:
         log(f"Not calling: {reason}.")
@@ -177,11 +188,12 @@ def queued_jobs() -> list[dict]:
     return out
 
 
-def queue_call(brief: dict, again: bool, by: str) -> int:
+def queue_call(brief: dict, again: bool, by: str, info: dict | None = None) -> int:
     """Hand a call to the running service. Returns its place in the queue (1 = next)."""
     QUEUE.mkdir(exist_ok=True)
     target = brief.get("id") or brief["name"]
-    job = {"target": target, "again": again, "business": brief["name"], "by": by, "time": time.strftime("%Y-%m-%d %H:%M")}
+    job = {"target": target, "again": again, "business": brief["name"], "by": by, "time": time.strftime("%Y-%m-%d %H:%M"),
+           "info": info}  # the admin panel's details, used if the brief API is down when it dials
     tmp = QUEUE / f".{uuid.uuid4().hex}.tmp"  # write then rename, so the service never reads half a file
     tmp.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
     tmp.rename(QUEUE / f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.json")
@@ -227,9 +239,9 @@ def call_api(phone: Phone):
         def log_message(self, *_):  # keep the call log readable
             pass
 
-        def _brief(self, business_id: str):
+        def _brief(self, business_id: str, info: dict | None = None):
             try:
-                return tomdum.get_brief(business_id), None
+                return find_brief(business_id, info), None
             except SystemExit as e:
                 return None, str(e)
 
@@ -242,10 +254,15 @@ def call_api(phone: Phone):
                                         "call_hours": os.environ.get("CALL_HOURS", "10-18"),
                                         "queued": len(queued_jobs())})
             if url.path == "/calls":
-                bid = (parse_qs(url.query).get("business_id") or [""])[0]
+                q = parse_qs(url.query)
+                bid = (q.get("business_id") or [""])[0]
                 if not bid:
                     return self._send(400, {"error": "business_id is required"})
-                brief, err = self._brief(bid)
+                try:
+                    info = json.loads((q.get("info") or ["null"])[0])
+                except ValueError:
+                    info = None
+                brief, err = self._brief(bid, info if isinstance(info, dict) else None)
                 attempts = [{k: r.get(k) for k in ("time", "result", "seconds")}
                             for r in tomdum.read_jsonl(CALLS_LOG) if r.get("business_id") == bid][-10:][::-1]
                 return self._send(200, {
@@ -269,7 +286,8 @@ def call_api(phone: Phone):
             bid = str(body.get("business_id") or "").strip()
             if not bid:
                 return self._send(400, {"error": "business_id is required"})
-            brief, err = self._brief(bid)
+            info = body.get("business") if isinstance(body.get("business"), dict) else None
+            brief, err = self._brief(bid, info)
             if not brief:
                 return self._send(404, {"queued": False, "reason": err})
             again = body.get("again") is True
@@ -280,7 +298,7 @@ def call_api(phone: Phone):
                 reason = f"the queue is full ({MAX_QUEUE} calls); try again later"
             if reason:
                 return self._send(409, {"queued": False, "reason": reason})
-            pos = queue_call(brief, again, str(body.get("requested_by") or "admin panel")[:100])
+            pos = queue_call(brief, again, str(body.get("requested_by") or "admin panel")[:100], info)
             log(f"Call to {brief['name']} queued from the admin panel (position {pos}).")
             self._send(202, {"queued": True, "position": pos, "business": brief["name"],
                              "busy": phone.state != IDLE})
@@ -312,7 +330,7 @@ def serve(args, lang: str):
             elif phone.state == IDLE and not args.once:
                 job = next_queued()
                 if job:
-                    place_call(phone, parts, args, lang, job["target"], job.get("again", False))
+                    place_call(phone, parts, args, lang, job["target"], job.get("again", False), job.get("info"))
             time.sleep(0.3)
         except KeyboardInterrupt:
             phone.hang_up()
