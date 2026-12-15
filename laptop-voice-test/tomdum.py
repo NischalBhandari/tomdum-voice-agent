@@ -250,7 +250,16 @@ def ask_kmc(question: str, lang: str = "en") -> dict:
         print(f"  [KMC rules unavailable ({e.__class__.__name__})]")
         return fallback
     keep = ("found", "say", "law", "provision", "key_number", "status", "warnings", "source_url")
-    return {k: data[k] for k in keep if data.get(k) not in (None, "", [])}
+    out = {k: data[k] for k in keep if data.get(k) not in (None, "", [])}
+    if data.get("found"):
+        # Search always returns its closest texts, even when none is about the question (the knowledge
+        # base may not hold that law). Show the brain what they say so it can tell.
+        out["sources"] = [{"law": x.get("law"), "provision": x.get("provision"), "excerpt": (x.get("excerpt") or "")[:160]}
+                          for x in (data.get("sources") or [])[:3]]
+        out["check"] = ("Use this only if a source is clearly about what was asked. If none is, say you could not "
+                        "find the specific rule in the laws you have, and suggest the ward office or the office "
+                        "that issues that licence.")
+    return out
 
 
 def kmc_rules(question: str, lang: str = "en", **_) -> dict:
@@ -393,7 +402,8 @@ How to talk on this phone call:
   businesses or numbers. If you don't know, say so and offer a callback from the Tomdum team.
 - Tool inputs (searches, saved details) should be in English, even when you speak Nepali.
 - For questions about the rules for opening or running a business in Kathmandu or Nepal (licences such as a
-  liquor shop, registration, business tax, signboards, footpaths...), call kmc_rules. Say only the key number and the law's name in one or two sentences, pass on any warning (for
+  liquor shop, registration, business tax, signboards, footpaths...), call kmc_rules. If its sources are not
+  clearly about what was asked, say you could not find that specific rule instead of using them. Say only the key number and the law's name in one or two sentences, pass on any warning (for
   example that a law was replaced), and always add that they should confirm at their ward office. This is
   general information, not legal advice. If it found nothing, say so and suggest the ward office. Offer to
   text the law's page with send_link "law_source".
