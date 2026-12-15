@@ -1,13 +1,13 @@
-"""Puja's brain for the tomdum.com support widget. Private: only the website's API (apps/api) talks to it.
+"""Pujan's brain for the tomdum.com support widget. Private: only the website's API (apps/api) talks to it.
 
 The website (TomDum.com repo, apps/api) is the public door: it checks reCAPTCHA, per-IP limits,
 the daily spend ceiling and blocked IPs, keeps the usage tables in Postgres (Prisma), and then
-asks this service for Puja's answers. This service only thinks and speaks:
+asks this service for Pujan's answers. This service only thinks and speaks:
 
     POST /internal/chat    {session, ip, lang, history, message} -> {reply, off_topic, cards, usage}
     WS   /internal/voice?session=&lang=&max_seconds=&idle_seconds=   browser voice call, spliced through by apps/api
     GET  /health           keys present + brain (Gemini / laptop) status
-    GET/PUT /internal/settings   Puja's switches from the admin panel (see ../laptop-voice-test/puja_settings.py)
+    GET/PUT /internal/settings   Pujan's switches from the admin panel (see ../laptop-voice-test/puja_settings.py)
 
 Both /internal routes need the header X-Internal-Key = SUPPORT_INTERNAL_KEY (the same value as in
 apps/api/.env). Listen on 127.0.0.1 only:   uvicorn support_api:app --host 127.0.0.1 --port 8102
@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 import puja_web  # noqa: E402
 from puja_web import puja_settings  # noqa: E402
 
-app = FastAPI(title="Puja brain (website)", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Pujan brain (website)", docs_url=None, redoc_url=None, openapi_url=None)
 INTERNAL_KEY = os.environ.get("SUPPORT_INTERNAL_KEY", "")
 SITE_API = os.environ.get("SITE_API_URL", "http://127.0.0.1:4000").rstrip("/")
 MAX_CHARS = int(os.environ.get("MAX_MESSAGE_CHARS", "500"))
@@ -68,8 +68,8 @@ def settings_view() -> dict:
             "english_voice_ready": bool(LocalVoices._inst and LocalVoices._inst.english)}
 
 
-SAMPLES = {"ne": "नमस्ते, म Tomdum बाट पूजा बोल्दैछु। म तपाईंलाई के सहयोग गर्न सक्छु?",
-           "en": "Namaste, this is Puja from Tomdum. How can I help you today?"}
+SAMPLES = {"ne": "नमस्ते, म Tomdum बाट पूजन बोल्दैछु। म तपाईंलाई के सहयोग गर्न सक्छु?",
+           "en": "Namaste, this is Pujan from Tomdum. How can I help you today?"}
 
 
 @app.get("/internal/voice-sample")
@@ -228,7 +228,7 @@ class LocalVoices:
         self.mouth = speech.make_local_tts()
         if self.mouth is None:
             raise RuntimeError("no local voice (install piper-tts in this venv, or set LOCAL_TTS)")
-        try:  # English calls: an English piper voice (Amy) instead of the Nepali voice reading English
+        try:  # English calls: an English piper voice (Ryan, male) instead of the Nepali voice reading English
             self.english = speech.english_piper()
         except Exception as e:  # noqa: BLE001
             print(f"[voice] English piper voice unavailable ({e}); English uses the Nepali voice")
@@ -273,8 +273,8 @@ class LocalVoices:
 
 
 class Call:
-    """One browser voice call. Half-duplex: Puja listens, thinks, speaks; the widget mutes the mic while she
-    speaks and sends {"type": "listening"} when her audio has finished playing."""
+    """One browser voice call. Half-duplex: Pujan listens, thinks, speaks; the widget mutes the mic while he
+    speaks and sends {"type": "listening"} when his audio has finished playing."""
 
     def __init__(self, ws: WebSocket, sid: str, lang: str, max_seconds: int, idle_seconds: int):
         self.ws, self.sid, self.lang = ws, sid, lang
@@ -430,7 +430,7 @@ class Call:
                     await self.set_state("listening")
                 continue
             if self.state != "listening" or not msg.get("bytes"):
-                continue  # half-duplex: audio that arrives while Puja is thinking or speaking is dropped
+                continue  # half-duplex: audio that arrives while Pujan is thinking or speaking is dropped
             pending += msg["bytes"]
             while len(pending) >= frame_bytes:
                 frame, pending = pending[:frame_bytes], pending[frame_bytes:]
@@ -483,7 +483,7 @@ async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds:
             if LocalVoices.error:
                 print(f"[voice] local voices unavailable: {LocalVoices.error}")
                 return await refuse("Voice calls aren't available right now. Please use the chat.")
-            return await refuse("Puja's voice is still warming up. Please try again in a minute, or use the chat.")
+            return await refuse("Pujan's voice is still warming up. Please try again in a minute, or use the chat.")
     reason = "error"
     try:
         reason = await call.run()
@@ -510,7 +510,7 @@ async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds:
 @app.on_event("startup")
 async def warn():
     if not INTERNAL_KEY:
-        print("WARNING: no SUPPORT_INTERNAL_KEY in .env; the website can't reach Puja until it's set.")
+        print("WARNING: no SUPPORT_INTERNAL_KEY in .env; the website can't reach Pujan until it's set.")
     if not os.environ.get("GEMINI_API_KEY"):
         print("WARNING: no GEMINI_API_KEY in .env; only the laptop brain (if any) can answer.")
     if puja_settings.website_voice_mode() == "local":

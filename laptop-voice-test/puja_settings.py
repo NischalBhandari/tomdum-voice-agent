@@ -1,4 +1,4 @@
-"""Puja's switches, changed from the TomDum admin panel (/admin/support, "Puja settings").
+"""Pujan's switches, changed from the TomDum admin panel (/admin/support, "Pujan settings").
 
 One small JSON file on the server, shared by the website brain (web-support) and the phone agent
 (phone-bridge). The website brain owns it: the admin panel reads and writes it through
@@ -11,8 +11,8 @@ GET/PUT /internal/settings. Both read it again whenever it changes, so no restar
     phone_mode     free | demo  demo: Gemini first and ElevenLabs voices (better, costs money)
     free_voice     off | local  website voice in free mode: switched off, or local voices
                                 (Whisper to listen, piper to speak; slower and more robotic, no cost)
-    piper_speaker  0..N         which of the Nepali piper model's voices Puja uses (website and phone)
-    english_voice  piper | same English calls in free mode: an English piper voice (Amy), or the Nepali one
+    piper_speaker  0..N         which of the Nepali piper model's voices Pujan uses (website and phone)
+    english_voice  piper | same English calls in free mode: an English piper voice (Ryan, male), or the Nepali one
 """
 import json
 import os

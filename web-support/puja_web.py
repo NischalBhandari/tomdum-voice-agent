@@ -1,4 +1,4 @@
-"""Puja on the website: the same brain and knowledge as the phone agent, with website rules.
+"""Pujan on the website: the same brain and knowledge as the phone agent, with website rules.
 
 Reuses from ../laptop-voice-test: the knowledge base (knowledge/*.md), the persona and Nepali style
 (call_script.toml), the brand-name pronunciation fixes, the listing search, and the Gemini client.
@@ -32,7 +32,7 @@ GREETING = {
     "chat": {
         "en": f"Namaste! I'm {PERSONA}, Tomdum's AI assistant. I can help you find a business in Kathmandu Valley, "
               "or help you list or claim your own business on Tomdum. What are you looking for?",
-        "ne": "नमस्ते! म पूजा, Tomdum को AI सहायक। काठमाडौं उपत्यकामा कुनै व्यवसाय खोज्न, वा तपाईंको "
+        "ne": "नमस्ते! म पूजन, Tomdum को AI सहायक। काठमाडौं उपत्यकामा कुनै व्यवसाय खोज्न, वा तपाईंको "
               "व्यवसाय Tomdum मा राख्न म सहयोग गर्छु। के खोज्दै हुनुहुन्छ?",
     },
     "voice": {
@@ -59,7 +59,7 @@ SAFETY:
 - Save a callback or new-listing request only when the visitor clearly asks for it and gives a phone number."""
 
 CHAT_STYLE = """HOW TO WRITE (website chat):
-- Reply in the visitor's language: Nepali in Devanagari if they write Devanagari, romanised Nepali if they write romanised Nepali, otherwise English. Use तपाईं, never तिमी. As {persona}, a woman, use feminine first-person forms in Nepali (गरेकी छु, बुझेकी छु).
+- Reply in the visitor's language: Nepali in Devanagari if they write Devanagari, romanised Nepali if they write romanised Nepali, otherwise English. Use तपाईं, never तिमी. As {persona}, a man, use masculine first-person forms in Nepali (गरेको छु, बुझेको छु; never गरेकी, बुझेकी).
 - Keep replies under 80 words. Plain sentences; at most 5 short bullet points when listing businesses.
 - For businesses from search_businesses, give the name, area and rating or review count, and link the name to its Tomdum page as [Name](url), using only URLs from tool results.
 - For a kmc_rules answer, link the law's name to its source_url as [Law name](source_url).

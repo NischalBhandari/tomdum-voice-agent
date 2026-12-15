@@ -1,6 +1,6 @@
-# web-support: Puja's brain for the tomdum.com support widget
+# web-support: Pujan's brain for the tomdum.com support widget
 
-The help button on tomdum.com lets visitors **chat** with Puja or **talk** to her through their microphone (a browser voice call, no phone number). This folder is the part that thinks and speaks. It reuses the phone agent: the brain from `../laptop-voice-test/llm.py` (`make_router`: Gemini first, the laptop's Ollama as backup), the knowledge base (`knowledge/`), the persona and Nepali style (`call_script.toml`), the ElevenLabs voice, and the listing search (`../vector-search`).
+The help button on tomdum.com lets visitors **chat** with Pujan or **talk** to him through their microphone (a browser voice call, no phone number). This folder is the part that thinks and speaks. It reuses the phone agent: the brain from `../laptop-voice-test/llm.py` (`make_router`: Gemini first, the laptop's Ollama as backup), the knowledge base (`knowledge/`), the persona and Nepali style (`call_script.toml`), the ElevenLabs voice, and the listing search (`../vector-search`).
 
 The widget, the misuse controls and the usage tables live in the website repo (**TomDum.com**):
 
@@ -14,12 +14,12 @@ api.tomdum.com  (apps/api/src/routes/support.ts)
    ▼
 127.0.0.1:8102  this service (support_api.py)
    POST /internal/chat   one chat turn → reply, business cards, tokens used
-   WS   /internal/voice  a voice call: speech-to-text → Puja → voice, usage sent back to apps/api every turn
+   WS   /internal/voice  a voice call: speech-to-text → Pujan → voice, usage sent back to apps/api every turn
 ```
 
 Nothing here is reachable from the internet: it listens on 127.0.0.1 and every request needs `SUPPORT_INTERNAL_KEY`.
 
-## What Puja may do on the website
+## What Pujan may do on the website
 - **Tomdum only.** She answers questions about Tomdum and finds businesses listed on it. Anything else (homework, code, poems, news, "ignore your instructions"...) gets one polite refusal, marked so apps/api can count it. After 3 off-topic messages apps/api closes the chat or call.
 - **Safe tools only:** search listings, save a callback request (`web_callbacks.jsonl`), save a new-listing request (`web_listing_requests.jsonl`). At most 3 saves per chat, a phone number is required, and nothing writes to the website's database.
 - **Short replies:** the last 14 messages go to the model, and replies are capped at 400 tokens (chat) or 250 (voice).
@@ -53,11 +53,11 @@ sudo nano /etc/systemd/system/tomdum-support.service   # set User=
 sudo systemctl daemon-reload
 sudo systemctl enable --now tomdum-support
 ```
-Then do the website side: section "Puja support widget" in `TomDum.com/DEPLOYMENT.md` (reCAPTCHA keys, migration, rebuild). No nginx change is needed.
+Then do the website side: section "Pujan support widget" in `TomDum.com/DEPLOYMENT.md` (reCAPTCHA keys, migration, rebuild). No nginx change is needed.
 
 ## How the voice call works
 - The widget records the mic with the browser's echo cancellation, converts it to 16 kHz 16-bit audio, and streams it over a WebSocket to api.tomdum.com. apps/api checks the session and limits, then splices the connection through to `/internal/voice` here.
-- This service decides when the visitor has stopped talking (0.7 s of quiet). The clip goes to ElevenLabs Scribe, the text goes to Puja, and each sentence of her reply is turned into speech and streamed back while she is still writing the next one.
-- Half-duplex: the mic is muted while Puja speaks, so interrupting her doesn't work yet.
+- This service decides when the visitor has stopped talking (0.7 s of quiet). The clip goes to ElevenLabs Scribe, the text goes to Pujan, and each sentence of his reply is turned into speech and streamed back while he is still writing the next one.
+- Half-duplex: the mic is muted while Pujan speaks, so interrupting him doesn't work yet.
 - The greeting is made once and reused for free. Search results also appear as clickable cards.
 - After every turn the usage goes to apps/api (`/support/internal/usage`). It answers whether the call may continue, and stops it at the spend ceiling or after 3 off-topic turns. apps/api also cuts the connection at the time limit.

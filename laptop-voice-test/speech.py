@@ -647,11 +647,11 @@ class PiperNepali:
         return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), chunks[0].sample_rate
 
 
-ENGLISH_PIPER = os.environ.get("ENGLISH_PIPER", "en/en_US/amy/medium/en_US-amy-medium.onnx")
+ENGLISH_PIPER = os.environ.get("ENGLISH_PIPER", "en/en_US/ryan/medium/en_US-ryan-medium.onnx")
 
 
 def english_piper() -> "PiperNepali":
-    """A natural-sounding English piper voice (default: Amy, US English, female) for English calls."""
+    """A natural-sounding English piper voice (default: Ryan, US English, male) for English calls."""
     folder, file = ENGLISH_PIPER.rsplit("/", 1)
     return PiperNepali(url=f"https://huggingface.co/rhasspy/piper-voices/resolve/main/{folder}/", file=file)
 

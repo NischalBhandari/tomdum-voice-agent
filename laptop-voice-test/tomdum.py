@@ -70,7 +70,7 @@ def _brief_from_json(name: str) -> dict | None:
 
 
 def brief_from_admin(info: dict) -> dict:
-    """A thin brief from the details the TomDum admin panel sends with a "Call with Puja" request,
+    """A thin brief from the details the TomDum admin panel sends with a "Call with Pujan" request,
     used when the call-brief API can't be reached."""
     missing = [k for k, have in (("description", info.get("has_description")), ("photos", info.get("has_photos")),
                                  ("opening hours", info.get("has_hours"))) if have is False]

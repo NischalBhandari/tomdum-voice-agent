@@ -1,7 +1,7 @@
 """Speech-to-text for the home server, on the Nitro's GPU (faster-whisper).
 
 The server (.50) can't run Whisper (its CPU lacks AVX, and it would be slow anyway), so in Free mode
-Puja's website voice and the phone agent send each utterance here instead of to ElevenLabs.
+Pujan's website voice and the phone agent send each utterance here instead of to ElevenLabs.
 
     python stt_server.py                      # listens on 0.0.0.0:8105 (STT_PORT), model LOCAL_STT_MODEL
     POST /transcribe?lang=ne   body: 16 kHz mono 16-bit PCM   header X-STT-Key   -> {"text": "..."}

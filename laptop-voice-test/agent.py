@@ -1,17 +1,17 @@
-"""Tomdum phone agent "Puja": receptionist for inbound calls, marketing officer for outbound calls.
+"""Tomdum phone agent "Pujan": receptionist for inbound calls, marketing officer for outbound calls.
 
 For now the "phone" is the laptop's mic and speakers (a headset works best). Later the
 phone bridge on the server replaces them; everything else stays the same.
 
     mic -> ears (speech-to-text) -> brain (LLM + Tomdum tools) -> mouth (text-to-speech) -> speakers
 
-    python agent.py                                   # inbound: someone calls Tomdum, Puja answers
-    python agent.py --outbound "Glow Salon"           # outbound: Puja calls a listed business, you play the owner
+    python agent.py                                   # inbound: someone calls Tomdum, Pujan answers
+    python agent.py --outbound "Glow Salon"           # outbound: Pujan calls a listed business, you play the owner
     python agent.py --targets --area Baneshwor        # who should we call? (unclaimed businesses with a phone)
     python agent.py --text                            # type instead of speaking, for quick tests
 
 Files you edit without touching code:
-    call_script.toml       persona (Puja), language, opening lines, the call steps
+    call_script.toml       persona (Pujan), language, opening lines, the call steps
     knowledge/tomdum.md    everything the agent knows about Tomdum
     .env                   API keys (never committed)
 
@@ -280,7 +280,7 @@ def make_parts(args, lang):
 def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> list:
     """One whole conversation. Returns the messages.
 
-    line is the phone line when Puja is on a real call (phone-bridge/phone_agent.py), or None for the
+    line is the phone line when Pujan is on a real call (phone-bridge/phone_agent.py), or None for the
     laptop's mic and speakers. A line has .active(): False once the other side has hung up."""
     messages = [{"role": "system", "content": tomdum.system_prompt(kind, lang, brief)}]
     opening = tomdum.opening_line(kind, lang, brief)
@@ -290,7 +290,7 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
     idle = float(getattr(args, "idle", 0) or 0) or None  # phone: seconds of silence before "are you there?"
 
     def speak(sentence):
-        print(f"Puja: {sentence}")
+        print(f"Pujan: {sentence}")
         if voice:
             voice.say(tomdum.for_voice(sentence, lang))
 
@@ -348,7 +348,7 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
                     messages.append({"role": "user", "content": first})
             else:
                 # Speak the instant their "hello" ends: the opening was made while the phone rang
-                # (phone_agent preloads it), and their hello is transcribed while Puja is talking.
+                # (phone_agent preloads it), and their hello is transcribed while Pujan is talking.
                 hello = record(max_wait=hello_wait)
                 messages.append({"role": "assistant", "content": opening})
                 speak(opening)
@@ -413,7 +413,7 @@ def converse(args, kind: str, lang: str, brief, llm, stt, voice, line=None) -> l
             if first_sound is not None:
                 parts.append(f"voice first sound {first_sound:.1f}s")
                 wait += first_sound
-            parts.append(f"=> about {wait:.1f}s from you stopping to Puja answering")
+            parts.append(f"=> about {wait:.1f}s from you stopping to Pujan answering")
             print("   [" + " | ".join(parts) + "]")
             if ended:
                 print("Call ended.")

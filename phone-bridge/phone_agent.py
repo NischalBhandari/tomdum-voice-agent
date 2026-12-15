@@ -1,7 +1,7 @@
-"""Puja on real phone calls: the home server answers and places calls through the call phone (Galaxy J2 or Huawei P smart).
+"""Pujan on real phone calls: the home server answers and places calls through the call phone (Galaxy J2 or Huawei P smart).
 
     caller's voice: phone headset out -> server mic-in (pink)  -> ears (speech-to-text)
-    Puja's voice:   voice (text-to-speech) -> server line-out (green) -> phone headset mic
+    Pujan's voice:   voice (text-to-speech) -> server line-out (green) -> phone headset mic
     call control:   ADB over the USB cable (phone.py)
 
 The conversation itself is the same code as the laptop test (../laptop-voice-test/agent.py), so
@@ -16,10 +16,10 @@ call_script.toml, knowledge/ and the tools work the same here.
     python phone_agent.py --outbound "Glow Salon"    # call one listed business (queued if the service runs)
 
 While --serve runs, a small private API on 127.0.0.1:8103 (PHONE_API_PORT) lets the TomDum admin panel
-queue a call ("Call with Puja"). It needs PHONE_INTERNAL_KEY in .env and runs the same checks as --outbound.
+queue a call ("Call with Pujan"). It needs PHONE_INTERNAL_KEY in .env and runs the same checks as --outbound.
 
 Outbound calls only go to businesses listed on Tomdum, never to anyone on the do-not-call list,
-only inside CALL_HOURS, not twice within RECALL_DAYS, and Puja always says she is an AI assistant.
+only inside CALL_HOURS, not twice within RECALL_DAYS, and Pujan always says he is an AI assistant.
 """
 import argparse
 import fcntl
@@ -151,7 +151,7 @@ def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, i
     tomdum.CURRENT_CALL.update(business_id=brief.get("id"), business=brief["name"],
                                phone=brief["phone"], url=brief.get("url"))
     # Get everything ready while it rings: the opening line's audio (ElevenLabs, or piper if that
-    # fails) and warm connections to Gemini, ElevenLabs and speech-to-text, so Puja speaks the
+    # fails) and warm connections to Gemini, ElevenLabs and speech-to-text, so Pujan speaks the
     # moment they say hello instead of waiting for the voice to be made.
     log(f"{apply_mode(parts).capitalize()} mode for this call.")
     opening = tomdum.for_voice(tomdum.opening_line("outbound", lang, brief), lang)
@@ -172,7 +172,7 @@ def place_call(phone: Phone, parts, args, lang: str, target: str, again: bool, i
             args.hello_wait = args.ring_timeout
         else:
             log("They picked up.")
-            # most people say hello within a second or two; if they don't, Puja speaks first
+            # most people say hello within a second or two; if they don't, Pujan speaks first
             args.hello_wait = float(os.environ.get("HELLO_WAIT", "2.5"))
         ready.join(timeout=5)  # normally finished long before they pick up
         messages = agent.converse(args, "outbound", lang, brief, *parts, line=phone)
@@ -337,7 +337,7 @@ def call_api(phone: Phone):
             again = body.get("again") is True
             reason = why_not_call(brief, again)  # the same checks as --outbound, and again when it dials
             if not reason and not puja_settings.load()["phone"]:
-                reason = "the phone agent is switched off in Puja settings"
+                reason = "the phone agent is switched off in Pujan settings"
             if not reason and any(j.get("target") == (brief.get("id") or brief["name"]) for j in queued_jobs()):
                 reason = f"{brief['name']} is already waiting in the queue"
             if not reason and len(queued_jobs()) >= MAX_QUEUE:
@@ -351,7 +351,7 @@ def call_api(phone: Phone):
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True, name="call-api").start()
-    log(f"Call API on 127.0.0.1:{port} (admin panel 'Call with Puja').")
+    log(f"Call API on 127.0.0.1:{port} (admin panel 'Call with Pujan').")
     return server
 
 
@@ -366,7 +366,7 @@ def serve(args, lang: str):
     parts = agent.make_parts(args, lang)
     if not args.once:
         call_api(phone)
-    log("Puja is ready. Waiting for calls." + (" (one call, then exit)" if args.once else ""))
+    log("Pujan is ready. Waiting for calls." + (" (one call, then exit)" if args.once else ""))
     was_on = True
     while True:
         try:
@@ -473,11 +473,11 @@ def line_test(args):
         log(f"In call: precise={r['precise']} telecom={r['telecom']}")
         time.sleep(1)
         t = np.arange(2 * 24000) / 24000
-        log("Playing a 2 second tone at 24 kHz (Puja's voice path). Listen on your mobile.")
+        log("Playing a 2 second tone at 24 kHz (Pujan's voice path). Listen on your mobile.")
         speech.play((0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), 24000)
         if os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID"):
             lang = tomdum.SCRIPT["persona"].get("language", "en")
-            log("Now Puja's real voice (ElevenLabs) says her greeting. Listen on your mobile.")
+            log("Now Pujan's real voice (ElevenLabs) says his greeting. Listen on your mobile.")
             v = speech.ElevenLabsVoice(lang)
             v.say(tomdum.for_voice(tomdum.lang_cfg(lang)["inbound_greeting"], lang))
             v.done()
@@ -536,7 +536,7 @@ def main():
     p.add_argument("--ring-timeout", type=float, default=float(os.environ.get("RING_TIMEOUT", "40")),
                    help="seconds to wait for an outbound call to be picked up (default 40)")
     p.add_argument("--idle", type=float, default=float(os.environ.get("IDLE_SECONDS", "12")),
-                   help="seconds of silence before Puja asks 'are you there?' (3 times = hang up)")
+                   help="seconds of silence before Pujan asks 'are you there?' (3 times = hang up)")
     agent.add_voice_args(p)
     p.set_defaults(text=False, hello_wait=float(os.environ.get("HELLO_WAIT", "2.5")))
     args = p.parse_args()

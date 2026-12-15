@@ -1,7 +1,7 @@
 # Copy to /etc/systemd/system/tomdum-support.service (README step 3).
 # Change User if the folder belongs to someone else.
 [Unit]
-Description=Puja brain for the tomdum.com support widget (private, localhost only)
+Description=Pujan brain for the tomdum.com support widget (private, localhost only)
 After=network.target tomdum-search.service
 
 [Service]

@@ -1,11 +1,11 @@
 """
-Tomdum status: one page that shows what is up and what is down in everything Puja needs.
+Tomdum status: one page that shows what is up and what is down in everything Pujan needs.
 
     uvicorn status_api:app --host 0.0.0.0 --port 8103
 
     GET  /          the status page (refreshes itself every 15 s)
     GET  /status    the same as JSON, for scripts and other services
-    POST /report    Puja's own processes (phone agent, website widget) report which brain,
+    POST /report    Pujan's own processes (phone agent, website widget) report which brain,
                     ears and voice they are actually using right now
     GET  /health    is this status service itself alive
 
@@ -76,9 +76,9 @@ EVENTS = HERE / "status_events.jsonl"
 
 # What each check is for, in plain words, and the group it belongs to on the page.
 INFO = {
-    "gemini": ("brain", "Google Gemini: Puja's main brain"),
+    "gemini": ("brain", "Google Gemini: Pujan's main brain"),
     "laptop": ("brain", "Laptop Ollama: backup brain over the LAN"),
-    "elevenlabs": ("ears & voice", "ElevenLabs: hearing (Scribe) and Puja's voice"),
+    "elevenlabs": ("ears & voice", "ElevenLabs: hearing (Scribe) and Pujan's voice"),
     "postgres": ("data", "Postgres + pgvector: listings and search vectors"),
     "server_ollama": ("data", "Server Ollama: makes search embeddings"),
     "search": ("services", "Search API :8100"),
@@ -202,7 +202,7 @@ def check_elevenlabs() -> dict:
         detail = f"{limit - used:,} of {limit:,} characters left this period ({sub.get('tier', '?')} plan)"
         state = "up" if left > 0.1 else ("degraded" if left > 0 else "down")
         if state != "up":
-            detail += " - running out: Puja will switch to the local voice"
+            detail += " - running out: Pujan will switch to the local voice"
         return result(state, detail, lat, chars_left=limit - used)
     except requests.RequestException as e:
         return result("down", f"not reachable: {short(e)}")
@@ -292,10 +292,10 @@ CHECKS = {
 }
 
 
-# ------------------------------------------------------------------ what Puja would use now
+# ------------------------------------------------------------------ what Pujan would use now
 
 def plan() -> dict:
-    """Which brain / ears / voice Puja ends up on, given what's up. Mirrors the router in llm.py."""
+    """Which brain / ears / voice Pujan ends up on, given what's up. Mirrors the router in llm.py."""
     s = {k: LATEST.get(k, {}).get("state", "unknown") for k in INFO}
     usable = lambda k: s[k] in ("up", "degraded")  # noqa: E731
     if usable("gemini"):
@@ -409,7 +409,7 @@ def status():
 
 @app.post("/report")
 async def report(req: Request):
-    """Puja's processes say what they really use, e.g. {"source": "phone-agent", "brain": "laptop", ...}."""
+    """Pujan's processes say what they really use, e.g. {"source": "phone-agent", "brain": "laptop", ...}."""
     body = await req.json()
     src = str(body.get("source", req.client.host))[:40]
     REPORTS[src] = {**{k: body[k] for k in list(body)[:12]}, "received": time.time()}

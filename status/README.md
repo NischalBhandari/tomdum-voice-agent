@@ -1,6 +1,6 @@
 # Tomdum status page
 
-One page on the home server that shows what's up and what's down in everything Puja needs, so you can see at a glance whether a call or a website chat will work, and which backup she's on.
+One page on the home server that shows what's up and what's down in everything Pujan needs, so you can see at a glance whether a call or a website chat will work, and which backup he's on.
 
 Open it from any device on your Wi-Fi: **http://192.168.0.50:8103**
 
@@ -14,7 +14,7 @@ Open it from any device on your Wi-Fi: **http://192.168.0.50:8103**
 | Services | Search :8100, call brief :8101, website widget :8102, tomdum.com | their health URLs; the widget's also shows its brains |
 | Server | disk and memory | warns under 5 GB disk or 300 MB free memory |
 
-The box at the top says what Puja will actually use right now ("Gemini, laptop ready as backup", or "LAPTOP qwen, Gemini down"). Below that, **What Puja's programs report** shows what the running phone agent says it's really using after each turn, when `STATUS_URL` is set in its `.env`.
+The box at the top says what Pujan will actually use right now ("Gemini, laptop ready as backup", or "LAPTOP qwen, Gemini down"). Below that, **What Pujan's programs report** shows what the running phone agent says it's really using after each turn, when `STATUS_URL` is set in its `.env`.
 
 Each check is **up**, **degraded** (works, but slow or a warning) or **down**. The strip under each check shows the last 24 hours in half-hour blocks, and you can hover it to see the times. Every change is written to `status_events.jsonl`.
 
@@ -57,4 +57,4 @@ You get one message when something goes down and another when it comes back. A s
 
 ## For other programs
 
-`GET /status` returns everything as JSON. `POST /report` takes `{"source": "...", ...}` from any Puja process, with up to 12 fields, and shows them on the page.
+`GET /status` returns everything as JSON. `POST /report` takes `{"source": "...", ...}` from any Pujan process, with up to 12 fields, and shows them on the page.

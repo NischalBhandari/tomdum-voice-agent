@@ -1,6 +1,6 @@
 # Copy to /etc/systemd/system/tomdum-status.service (see README). Change User and the path if needed.
 [Unit]
-Description=Tomdum status page (read-only checks of everything Puja needs)
+Description=Tomdum status page (read-only checks of everything Pujan needs)
 After=network-online.target postgresql.service
 
 [Service]

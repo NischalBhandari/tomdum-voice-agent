@@ -337,7 +337,7 @@ class GeminiLLM(BaseLLM):
                 add("user", {"functionResponse": {"name": m["tool_name"], "response": result}})
             else:
                 add("user", {"text": m["content"]})
-        if contents and contents[0]["role"] == "model":  # Puja spoke first (inbound greeting)
+        if contents and contents[0]["role"] == "model":  # Pujan spoke first (inbound greeting)
             contents.insert(0, {"role": "user", "parts": [{"text": "(The call has connected.)"}]})
         return system, contents
 
