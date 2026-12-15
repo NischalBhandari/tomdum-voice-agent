@@ -207,7 +207,8 @@ class LocalVoices:
         self.mouth = speech.make_local_tts()
         if self.mouth is None:
             raise RuntimeError("no local voice (install piper-tts in this venv, or set LOCAL_TTS)")
-        self.ears = speech.SpeechToText(os.environ.get("WEB_LOCAL_STT_MODEL", "small"))
+        # Whisper on the Nitro's GPU (LOCAL_STT_URL), or here only if a child process proves this CPU can run it
+        self.ears = speech.make_local_ears(os.environ.get("WEB_LOCAL_STT_MODEL", "small"))
 
     async def stt(self, pcm: bytes, lang: str) -> str:
         audio = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
@@ -420,6 +421,10 @@ async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds:
     call = Call(ws, session, lang, min(max_seconds, 900), min(idle_seconds, 300))
     if mode == "local":
         call.local = LocalVoices.ready()
+        if call.local is not None and hasattr(call.local.ears, "up") and not await asyncio.to_thread(call.local.ears.up):
+            print("[voice] the Nitro's speech-to-text server is not reachable")
+            await call.client.aclose()
+            return await refuse("Free voice calls need the office computer, which is off right now. Please use the chat.")
         if call.local is None:  # never leave the caller in silence while the models load
             await call.client.aclose()
             if LocalVoices.error:

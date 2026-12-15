@@ -183,3 +183,20 @@ These hold people's details, so `.gitignore` keeps them, and `.env`, out of git.
 | It never hears you | `--threshold 0.008` |
 | Background noise keeps triggering it | `--threshold 0.03` |
 | Local model slow | It prints how much is on the GPU; under 100% means close other GPU apps or use `--ctx 4096` |
+
+## Free mode: listening on the Nitro (stt_server.py)
+
+The home server's CPU can't run Whisper (no AVX: it crashed with SIGILL), so in Free mode the website voice
+and the phone agent send each utterance to the Nitro's GPU instead of ElevenLabs. On the Nitro:
+
+1. In `laptop-voice-test\.env`: `STT_KEY=<long random string>` (optional: `LOCAL_STT_MODEL=large-v3-turbo`, `STT_PORT=8105`).
+2. Allow the port for the home network only (PowerShell as admin):
+   `New-NetFirewallRule -DisplayName "Puja STT" -Direction Inbound -LocalPort 8105 -Protocol TCP -Action Allow -RemoteAddress 192.168.0.0/24`
+3. Start it: `cd C:\Users\Acer\tomdum-voice-agent\laptop-voice-test; .venv\Scripts\python stt_server.py`
+   (or the venv you use for the agent). To start it at logon: Task Scheduler, "At log on", program = that python, argument `stt_server.py`, start in = this folder.
+
+On the server, in both `web-support/.env` and `phone-bridge/.env`: `LOCAL_STT_URL=http://<Nitro IP>:8105` and
+`LOCAL_STT_KEY=<same string>`, then restart tomdum-support and tomdum-phone. When the Nitro is off, a free-mode
+website call says the office computer is off; the phone uses ElevenLabs for that turn instead.
+Without LOCAL_STT_URL, Whisper is only used where a test run in a child process proves it works, so a CPU
+without AVX can never crash a service again.

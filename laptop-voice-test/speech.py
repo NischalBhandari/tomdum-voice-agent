@@ -117,6 +117,62 @@ def load_stt(size: str) -> SpeechToText:
     return SpeechToText(size)
 
 
+class RemoteSTT:
+    """Whisper on another machine (stt_server.py on the Nitro's GPU), for servers whose CPU can't run it.
+    LOCAL_STT_URL=http://<nitro>:8105 and LOCAL_STT_KEY (the same key as the stt_server's STT_KEY)."""
+
+    def __init__(self, url: str, key: str = ""):
+        self.url, self.key = url.rstrip("/"), key
+        self.session = requests.Session()
+
+    def up(self, timeout: float = 1.5) -> bool:
+        try:
+            return self.session.get(f"{self.url}/health", timeout=timeout).ok
+        except requests.RequestException:
+            return False
+
+    def transcribe(self, audio: np.ndarray, language: str | None = None) -> str:
+        pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
+        r = self.session.post(f"{self.url}/transcribe", params={"lang": language or ""}, data=pcm, timeout=30,
+                              headers={"X-STT-Key": self.key, "Content-Type": "application/octet-stream"})
+        r.raise_for_status()
+        return r.json().get("text", "").strip()
+
+
+_WHISPER_OK: dict[str, bool] = {}
+
+
+def whisper_runs_here(size: str) -> bool:
+    """Load and run Whisper once in a child process first. On CPUs without the instructions the
+    ctranslate2 wheel needs (AVX), it dies with SIGILL, which would otherwise kill the whole service."""
+    if size not in _WHISPER_OK:
+        import subprocess
+        code = ("import numpy as np; from faster_whisper import WhisperModel; "
+                f"m = WhisperModel({size!r}, device='cpu', compute_type='int8'); "
+                "list(m.transcribe(np.zeros(16000, dtype=np.float32), beam_size=1)[0])")
+        try:
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=1800)
+            _WHISPER_OK[size] = r.returncode == 0
+            if r.returncode != 0:
+                print(f"  [local Whisper can't run on this machine (exit {r.returncode}): "
+                      f"{r.stderr.decode(errors='replace')[-300:]}]")
+        except subprocess.TimeoutExpired:
+            _WHISPER_OK[size] = False
+            print("  [local Whisper probe timed out]")
+    return _WHISPER_OK[size]
+
+
+def make_local_ears(size: str):
+    """Whisper for free mode: on the Nitro if LOCAL_STT_URL is set, else here if this CPU can run it.
+    Raises RuntimeError if neither works (never crashes the process)."""
+    url = os.environ.get("LOCAL_STT_URL", "")
+    if url:
+        return RemoteSTT(url, os.environ.get("LOCAL_STT_KEY", ""))
+    if sys.platform != "win32" and not whisper_runs_here(size):
+        raise RuntimeError("local Whisper can't run on this CPU: set LOCAL_STT_URL to the Nitro's stt_server")
+    return SpeechToText(size)
+
+
 # ---------------------------------------------------------------- sound devices (mic/speakers or the phone line)
 
 def _device_setting(name: str):
@@ -666,7 +722,7 @@ class FallbackSTT:
     def _load(self):
         if self.backup is None:
             print(f"  [loading local Whisper {self.size} as backup ears ...]")
-            self.backup = SpeechToText(self.size)
+            self.backup = make_local_ears(self.size)
         return self.backup
 
     def prewarm(self):
@@ -681,7 +737,13 @@ class FallbackSTT:
                 return text
             except Exception as e:  # noqa: BLE001
                 self.breaker.failed(e)
-        return self._load().transcribe(audio, language or self.language)
+        try:
+            return self._load().transcribe(audio, language or self.language)
+        except Exception as e:  # noqa: BLE001  local ears missing or the Nitro is off
+            if not self.force_local:
+                raise
+            print(f"  [free mode: local ears unavailable ({e}); using ElevenLabs for this turn]")
+            return self.primary.transcribe(audio, language)
 
 
 def make_stt(kind: str, whisper_size: str, language: str | None):
