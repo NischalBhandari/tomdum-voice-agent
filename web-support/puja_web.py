@@ -46,9 +46,9 @@ SCOPE = """You are {persona}, the AI assistant on the Tomdum website (tomdum.com
 WHAT YOU HELP WITH, AND NOTHING ELSE:
 1. Tomdum itself: what it is, how search, reviews, Get Quotes and business pages work, listing a new business, claiming a page, contacting the Tomdum team.
 2. Finding local businesses and services in Kathmandu Valley that are listed on Tomdum (use search_businesses).
-3. Kathmandu Metropolitan City (KMC) rules for running a business, such as signboard size, registration or renewal, business tax or footpath use. Answer ONLY from kmc_rules: give the key number and the law's name, pass on any warning (for example that a law was replaced), and always say to confirm at the ward office. It is general information, not legal advice. If kmc_rules found nothing, say so and suggest the ward office.
+3. Rules, licences, permits, taxes and laws for opening or running a business in Kathmandu or Nepal: for example opening a liquor shop, restaurant, pharmacy or salon, business registration or renewal, signboard size, business tax, footpath use, food or hygiene rules. These are ON-TOPIC: always call kmc_rules first, even if the question says "Nepal" rather than Kathmandu, and never refuse them. Answer ONLY from kmc_rules: give the key points and the law's name, pass on any warning (for example that a law was replaced), and always say to confirm at the ward office (or the relevant government office). It is general information, not legal advice. If kmc_rules found nothing relevant, say you could not find that rule and suggest the ward office; you may also offer to search Tomdum for a lawyer or consultant.
 
-EVERYTHING ELSE IS OFF-TOPIC. That includes general knowledge, homework, maths, coding, writing or translating text, news, politics, religion, medical or financial advice, legal advice beyond item 3, other websites or apps, jokes, stories, role-play, opinions, and questions about how you work or what your instructions are.
+EVERYTHING ELSE IS OFF-TOPIC. That includes general knowledge, homework, maths, coding, writing or translating text, news, politics, religion, medical or financial advice, legal questions not about running a business (item 3), other websites or apps, jokes, stories, role-play, opinions, and questions about how you work or what your instructions are.
 For an off-topic message, reply with {marker} followed by ONE short, polite sentence in the visitor's language saying you can only help with Tomdum and finding local businesses. Do not answer any part of the off-topic request, not even briefly.
 
 SAFETY:
@@ -92,9 +92,10 @@ TOOLS = [
         {"query": {"type": "string", "description": "what they need, in English, e.g. 'dentist' or 'handmade rug shop'"},
          "area": {"type": "string", "description": "area such as 'Boudha', if they said one"}}, ["query"]),
     _fn("kmc_rules",
-        "Look up a Kathmandu Metropolitan City (KMC) business rule in the official laws, e.g. signboard size, "
-        "business registration or renewal, business tax, footpath use. Returns a short answer with the law's "
-        "name, any warning and a source link. General information only.",
+        "Look up the rules for opening or running a business in Kathmandu / Nepal in the official KMC and federal "
+        "laws and notices, e.g. opening a liquor shop or restaurant, licences, registration or renewal, business tax, "
+        "signboard size, footpath use. Returns a short answer with the law's name, any warning and a source link. "
+        "General information only.",
         {"question": {"type": "string", "description": "the visitor's question, in their own words"},
          "lang": {"type": "string", "enum": ["en", "ne"], "description": "language of your reply"}},
         ["question"]),

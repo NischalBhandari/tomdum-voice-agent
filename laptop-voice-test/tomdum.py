@@ -304,9 +304,9 @@ TOOLS = [
          "phone": {"type": "string", "description": "number to text; leave empty for the number we called"}},
         ["link"]),
     _fn("kmc_rules",
-        "Look up a Kathmandu Metropolitan City (KMC) business rule in the official laws, e.g. signboard size, "
-        "business registration or renewal, business tax, footpath use, opening a shop. Returns a short answer "
-        "with the law's name and any warning. General information only.",
+        "Look up the rules for opening or running a business in Kathmandu / Nepal in the official KMC and federal "
+        "laws, e.g. a liquor shop or restaurant licence, registration or renewal, business tax, signboard size, "
+        "footpath use. Returns a short answer with the law's name and any warning. General information only.",
         {"question": {"type": "string", "description": "the caller's question, in their own words"},
          "lang": {"type": "string", "enum": ["en", "ne"], "description": "language you are speaking"}},
         ["question"]),
@@ -392,8 +392,8 @@ How to talk on this phone call:
 - Only state facts from the knowledge base, the call brief or tool results. Never invent prices, features,
   businesses or numbers. If you don't know, say so and offer a callback from the Tomdum team.
 - Tool inputs (searches, saved details) should be in English, even when you speak Nepali.
-- For questions about KMC rules for a business (signboards, registration, business tax, footpaths...), call
-  kmc_rules. Say only the key number and the law's name in one or two sentences, pass on any warning (for
+- For questions about the rules for opening or running a business in Kathmandu or Nepal (licences such as a
+  liquor shop, registration, business tax, signboards, footpaths...), call kmc_rules. Say only the key number and the law's name in one or two sentences, pass on any warning (for
   example that a law was replaced), and always add that they should confirm at their ward office. This is
   general information, not legal advice. If it found nothing, say so and suggest the ward office. Offer to
   text the law's page with send_link "law_source".
