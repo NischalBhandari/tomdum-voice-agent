@@ -11,6 +11,8 @@ GET/PUT /internal/settings. Both read it again whenever it changes, so no restar
     phone_mode     free | demo  demo: Gemini first and ElevenLabs voices (better, costs money)
     free_voice     off | local  website voice in free mode: switched off, or local voices
                                 (Whisper to listen, piper to speak; slower and more robotic, no cost)
+    piper_speaker  0..N         which of the Nepali piper model's voices Puja uses (website and phone)
+    english_voice  piper | same English calls in free mode: an English piper voice (Amy), or the Nepali one
 """
 import json
 import os
@@ -19,8 +21,11 @@ from pathlib import Path
 
 PATH = Path(os.environ.get("PUJA_SETTINGS", Path(__file__).resolve().parent.parent / "puja_settings.json"))
 DEFAULTS = {"website_chat": True, "website_voice": True, "phone": True,
-            "website_mode": "demo", "phone_mode": "demo", "free_voice": "off"}
-CHOICES = {"website_mode": ("free", "demo"), "phone_mode": ("free", "demo"), "free_voice": ("off", "local")}
+            "website_mode": "demo", "phone_mode": "demo", "free_voice": "off",
+            "piper_speaker": 0, "english_voice": "piper"}
+CHOICES = {"website_mode": ("free", "demo"), "phone_mode": ("free", "demo"), "free_voice": ("off", "local"),
+           "english_voice": ("piper", "same")}
+NUMBERS = {"piper_speaker": (0, 999)}
 _lock = threading.Lock()
 _cache = {"mtime": None, "data": dict(DEFAULTS)}
 
@@ -52,6 +57,10 @@ def save(changes: dict) -> dict:
             if k in CHOICES:
                 if v not in CHOICES[k]:
                     raise ValueError(f"{k} must be one of {', '.join(CHOICES[k])}")
+            elif k in NUMBERS:
+                lo, hi = NUMBERS[k]
+                if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+                    raise ValueError(f"{k} must be a whole number from {lo} to {hi}")
             elif not isinstance(v, bool):
                 raise ValueError(f"{k} must be true or false")
             data[k] = v

@@ -617,27 +617,43 @@ class PiperNepali:
     """Piper (VITS) voice trained on Google's open Nepali recordings. Runs on the CPU, about
     10x faster than real time, ~60 MB. Clear but flat; several speakers (PIPER_SPEAKER)."""
 
-    def __init__(self, speaker: int | None = None):
+    def __init__(self, speaker: int | None = None, url: str = "", file: str = ""):
         try:
             from piper_tts import PiperVoice, SynthesisConfig
         except ImportError:
             from piper import PiperVoice, SynthesisConfig
-        model = MODELS / PIPER_FILE
+        model = MODELS / (file or PIPER_FILE)
         for f in (model, model.with_suffix(".onnx.json")):
             if not f.exists():
-                download(PIPER_URL + f.name, f)
+                download((url or PIPER_URL) + f.name, f)
         self.voice = PiperVoice.load(str(model))
         self.speakers = self.voice.config.num_speakers
         sp = speaker if speaker is not None else int(os.environ.get("PIPER_SPEAKER", "0"))
         self.cfg = SynthesisConfig(speaker_id=sp if self.speakers > 1 else None)
         self.Config = SynthesisConfig
 
+    def set_speaker(self, speaker: int) -> None:
+        """Pick one of the model's voices (the admin panel's "Nepali voice number")."""
+        if self.speakers > 1:
+            self.cfg = self.Config(speaker_id=max(0, min(int(speaker), self.speakers - 1)))
+
     def synth(self, text: str, speaker: int | None = None) -> tuple[np.ndarray, int]:
+        if speaker is not None and self.speakers <= 1:
+            speaker = None
         cfg = self.cfg if speaker is None else self.Config(speaker_id=speaker)
         chunks = list(self.voice.synthesize(text, cfg))
         if not chunks:
             return np.zeros(1, dtype=np.float32), 22050
         return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), chunks[0].sample_rate
+
+
+ENGLISH_PIPER = os.environ.get("ENGLISH_PIPER", "en/en_US/amy/medium/en_US-amy-medium.onnx")
+
+
+def english_piper() -> "PiperNepali":
+    """A natural-sounding English piper voice (default: Amy, US English, female) for English calls."""
+    folder, file = ENGLISH_PIPER.rsplit("/", 1)
+    return PiperNepali(url=f"https://huggingface.co/rhasspy/piper-voices/resolve/main/{folder}/", file=file)
 
 
 class MMSNepali:

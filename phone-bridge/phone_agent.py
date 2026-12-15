@@ -101,6 +101,9 @@ def apply_mode(parts) -> str:
         voice.force_backup = free and getattr(voice, "backup", None) is not None
     if hasattr(stt, "force_local"):
         stt.force_local = free
+    backup = getattr(voice, "backup", None)
+    if backup is not None and hasattr(backup, "set_speaker"):  # the Nepali voice picked in the admin panel
+        backup.set_speaker(puja_settings.load()["piper_speaker"])
     return mode
 
 

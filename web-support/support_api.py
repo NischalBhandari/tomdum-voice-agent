@@ -61,7 +61,28 @@ def settings_view() -> dict:
     s = puja_settings.load()
     return {**s, "website_voice_mode": puja_settings.website_voice_mode(s),
             "elevenlabs_ready": bool(os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")),
-            "gemini_ready": bool(os.environ.get("GEMINI_API_KEY"))}
+            "gemini_ready": bool(os.environ.get("GEMINI_API_KEY")),
+            "local_voices": "ready" if LocalVoices._inst else ("loading" if LocalVoices._loading else
+                                                              (LocalVoices.error or "not loaded")),
+            "piper_speakers": getattr(getattr(LocalVoices._inst, "mouth", None), "speakers", None),
+            "english_voice_ready": bool(LocalVoices._inst and LocalVoices._inst.english)}
+
+
+SAMPLES = {"ne": "नमस्ते, म Tomdum बाट पूजा बोल्दैछु। म तपाईंलाई के सहयोग गर्न सक्छु?",
+           "en": "Namaste, this is Puja from Tomdum. How can I help you today?"}
+
+
+@app.get("/internal/voice-sample")
+def voice_sample(lang: str = "ne", speaker: int | None = None, x_internal_key: str | None = Header(None)):
+    """A few seconds of the local voice as WAV, so the admin panel can pick a voice by ear."""
+    from fastapi.responses import Response
+    if not key_ok(x_internal_key):
+        raise HTTPException(403, "forbidden")
+    kit = LocalVoices.ready()
+    if kit is None:
+        raise HTTPException(503, LocalVoices.error or "local voices are still loading")
+    text = puja_web.tomdum.for_voice(SAMPLES.get(lang, SAMPLES["ne"]), lang if lang in SAMPLES else "ne")
+    return Response(kit.wav(text, lang, speaker), media_type="audio/wav")
 
 
 @app.get("/internal/settings")
@@ -207,6 +228,11 @@ class LocalVoices:
         self.mouth = speech.make_local_tts()
         if self.mouth is None:
             raise RuntimeError("no local voice (install piper-tts in this venv, or set LOCAL_TTS)")
+        try:  # English calls: an English piper voice (Amy) instead of the Nepali voice reading English
+            self.english = speech.english_piper()
+        except Exception as e:  # noqa: BLE001
+            print(f"[voice] English piper voice unavailable ({e}); English uses the Nepali voice")
+            self.english = None
         # Whisper on the Nitro's GPU (LOCAL_STT_URL), or here only if a child process proves this CPU can run it
         self.ears = speech.make_local_ears(os.environ.get("WEB_LOCAL_STT_MODEL", "small"))
 
@@ -214,8 +240,33 @@ class LocalVoices:
         audio = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
         return await asyncio.to_thread(self.ears.transcribe, audio, lang)
 
-    async def tts(self, text: str):
-        audio, rate = await asyncio.to_thread(self.mouth.synth, text)
+    def pick(self, lang: str, speaker: int | None = None):
+        """(engine, speaker) for this language, from the admin panel's voice settings."""
+        s = puja_settings.load()
+        if lang == "en" and s["english_voice"] == "piper" and self.english is not None:
+            return self.english, None
+        return self.mouth, (s["piper_speaker"] if speaker is None else speaker)
+
+    def wav(self, text: str, lang: str, speaker: int | None = None) -> bytes:
+        """A short sample as a WAV file, for "Listen" in the admin panel."""
+        import io
+        import wave
+        engine, sp = self.pick(lang, speaker)
+        audio, rate = engine.synth(text, sp) if sp is not None and hasattr(engine, "set_speaker") else engine.synth(text)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+        return buf.getvalue()
+
+    async def tts(self, text: str, lang: str = "ne"):
+        engine, sp = self.pick(lang)
+        if sp is not None and hasattr(engine, "set_speaker"):
+            audio, rate = await asyncio.to_thread(engine.synth, text, sp)
+        else:
+            audio, rate = await asyncio.to_thread(engine.synth, text)
         pcm = (np.clip(self.speech.resample(audio, rate, OUT_RATE), -1, 1) * 32767).astype("<i2").tobytes()
         for i in range(0, len(pcm), 9600):
             yield pcm[i:i + 9600]
@@ -286,13 +337,15 @@ class Call:
         await self.send(type="speech_end")
 
     def speak(self, text: str):
-        return self.local.tts(text) if self.local else tts(self.client, text, self.lang)
+        return self.local.tts(text, self.lang) if self.local else tts(self.client, text, self.lang)
 
     async def greet(self):
         await self.set_state("speaking")
         text = puja_web.GREETING["voice"][self.lang]
         await self.send(type="transcript", role="assistant", text=text)
-        key = f"{self.lang}:{'local' if self.local else os.environ.get('ELEVENLABS_VOICE_ID')}"
+        st = puja_settings.load()
+        key = (f"{self.lang}:local:{st['piper_speaker']}:{st['english_voice']}" if self.local
+               else f"{self.lang}:{os.environ.get('ELEVENLABS_VOICE_ID')}")
         if key not in GREETING_AUDIO:
             spoken = puja_web.tomdum.for_voice(text, self.lang)
             GREETING_AUDIO[key] = b"".join([p async for p in self.speak(spoken)])
