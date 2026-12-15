@@ -192,8 +192,8 @@ and the phone agent send each utterance to the Nitro's GPU instead of ElevenLabs
 1. In `laptop-voice-test\.env`: `STT_KEY=<long random string>` (optional: `LOCAL_STT_MODEL=large-v3-turbo`, `STT_PORT=8105`).
 2. Allow the port for the home network only (PowerShell as admin):
    `New-NetFirewallRule -DisplayName "Puja STT" -Direction Inbound -LocalPort 8105 -Protocol TCP -Action Allow -RemoteAddress 192.168.0.0/24`
-3. Start it: `cd C:\Users\Acer\tomdum-voice-agent\laptop-voice-test; .venv\Scripts\python stt_server.py`
-   (or the venv you use for the agent). To start it at logon: Task Scheduler, "At log on", program = that python, argument `stt_server.py`, start in = this folder.
+3. Start it: `cd C:\Users\Acer\tomdum-voice-agent\laptop-voice-test; ..\.venv\Scripts\python stt_server.py`
+   To start it at logon: Task Scheduler, "At log on", program = that python, argument `stt_server.py`, start in = this folder.
 
 On the server, in both `web-support/.env` and `phone-bridge/.env`: `LOCAL_STT_URL=http://<Nitro IP>:8105` and
 `LOCAL_STT_KEY=<same string>`, then restart tomdum-support and tomdum-phone. When the Nitro is off, a free-mode
