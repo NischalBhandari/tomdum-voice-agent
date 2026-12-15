@@ -50,7 +50,9 @@ def health():
     return {"ok": True, "internal_key": bool(INTERNAL_KEY), "gemini_key": bool(os.environ.get("GEMINI_API_KEY")),
             "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY") and os.environ.get("ELEVENLABS_VOICE_ID")),
             "search_url": puja_web.tomdum.SEARCH_URL, "brains": puja_web.brain_status(),
-            "voice_mode": puja_settings.website_voice_mode()}
+            "voice_mode": puja_settings.website_voice_mode(),
+            "local_voices": "ready" if LocalVoices._inst else ("loading" if LocalVoices._loading else
+                                                              (LocalVoices.error or "not loaded"))}
 
 
 # ---------- settings (admin panel) ----------
@@ -78,6 +80,8 @@ def put_settings(body: dict, x_internal_key: str | None = Header(None)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     print(f"[settings] {puja_settings.load()}")
+    if puja_settings.website_voice_mode() == "local":
+        LocalVoices.start_loading()
     return settings_view()
 
 
@@ -168,14 +172,34 @@ class LocalVoices:
     """Free mode with free_voice=local: Whisper (on this server's CPU) listens, piper speaks. Loaded on
     the first such call and kept. Slower and more robotic than ElevenLabs, but costs nothing."""
     _inst = None
-    _lock = asyncio.Lock()
+    _loading = None   # the background load, started at start-up or when the admin panel picks local voices
+    error = ""
 
     @classmethod
-    async def get(cls) -> "LocalVoices":
-        async with cls._lock:
-            if cls._inst is None:
-                cls._inst = await asyncio.to_thread(cls)
-            return cls._inst
+    def start_loading(cls):
+        """Load in the background (the first time downloads Whisper and piper: a few minutes)."""
+        if cls._inst is None and cls._loading is None:
+            import threading
+
+            def go():
+                try:
+                    print("[voice] loading local voices (Whisper + piper); the first time this downloads them ...")
+                    cls._inst = cls()
+                    cls.error = ""
+                    print("[voice] local voices ready")
+                except Exception as e:  # noqa: BLE001
+                    cls.error = f"{e.__class__.__name__}: {e}"
+                    print(f"[voice] local voices failed: {cls.error}")
+                finally:
+                    cls._loading = None
+            cls._loading = threading.Thread(target=go, daemon=True)
+            cls._loading.start()
+
+    @classmethod
+    def ready(cls) -> "LocalVoices | None":
+        if cls._inst is None:
+            cls.start_loading()
+        return cls._inst
 
     def __init__(self):
         import speech  # ../laptop-voice-test/speech.py (puja_web put it on the path)
@@ -395,12 +419,13 @@ async def voice(ws: WebSocket, session: str = "", lang: str = "en", max_seconds:
         return await refuse("Voice calls aren't set up yet.")
     call = Call(ws, session, lang, min(max_seconds, 900), min(idle_seconds, 300))
     if mode == "local":
-        try:
-            call.local = await LocalVoices.get()
-        except Exception as e:  # noqa: BLE001
-            print(f"[voice] local voices unavailable: {e}")
+        call.local = LocalVoices.ready()
+        if call.local is None:  # never leave the caller in silence while the models load
             await call.client.aclose()
-            return await refuse("Voice calls aren't available right now. Please use the chat.")
+            if LocalVoices.error:
+                print(f"[voice] local voices unavailable: {LocalVoices.error}")
+                return await refuse("Voice calls aren't available right now. Please use the chat.")
+            return await refuse("Puja's voice is still warming up. Please try again in a minute, or use the chat.")
     reason = "error"
     try:
         reason = await call.run()
@@ -430,3 +455,5 @@ async def warn():
         print("WARNING: no SUPPORT_INTERNAL_KEY in .env; the website can't reach Puja until it's set.")
     if not os.environ.get("GEMINI_API_KEY"):
         print("WARNING: no GEMINI_API_KEY in .env; only the laptop brain (if any) can answer.")
+    if puja_settings.website_voice_mode() == "local":
+        LocalVoices.start_loading()
