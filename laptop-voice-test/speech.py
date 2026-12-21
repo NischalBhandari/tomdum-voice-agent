@@ -27,6 +27,8 @@ from pathlib import Path
 import numpy as np
 import requests
 
+from nepali_numbers import spell_numbers
+
 RATE = 16000
 HERE = Path(__file__).parent
 ELEVEN = "https://api.elevenlabs.io/v1"
@@ -610,6 +612,8 @@ class ElevenLabsVoice:
 # ---------------------------------------------------------------- local Nepali voices
 
 PIPER_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/ne/ne_NP/google/medium/"
+# A custom voice (e.g. ne_NP-pujan-medium.onnx + .onnx.json, trained in the separate nepali-voice-finetune project) goes in
+# laptop-voice-test/models/ and is picked with PIPER_NEPALI_MODEL in .env. Default: Google's voice.
 PIPER_FILE = "ne_NP-google-medium.onnx"
 
 
@@ -622,11 +626,14 @@ class PiperNepali:
             from piper_tts import PiperVoice, SynthesisConfig
         except ImportError:
             from piper import PiperVoice, SynthesisConfig
-        model = MODELS / (file or PIPER_FILE)
+        model = MODELS / (file or os.environ.get("PIPER_NEPALI_MODEL", "").strip() or PIPER_FILE)
         for f in (model, model.with_suffix(".onnx.json")):
             if not f.exists():
+                if not url and f.name.split(".")[0] != "ne_NP-google-medium":
+                    raise FileNotFoundError(f"custom Piper voice missing: {f} (copy it into {MODELS})")
                 download((url or PIPER_URL) + f.name, f)
         self.voice = PiperVoice.load(str(model))
+        self.nepali = model.name.startswith("ne_")  # spell out numbers for the Nepali voices, not English ones
         self.speakers = self.voice.config.num_speakers
         sp = speaker if speaker is not None else int(os.environ.get("PIPER_SPEAKER", "0"))
         self.cfg = SynthesisConfig(speaker_id=sp if self.speakers > 1 else None)
@@ -641,6 +648,8 @@ class PiperNepali:
         if speaker is not None and self.speakers <= 1:
             speaker = None
         cfg = self.cfg if speaker is None else self.Config(speaker_id=speaker)
+        if self.nepali:
+            text = spell_numbers(text)  # Piper reads digits in English ("nine billion...")
         chunks = list(self.voice.synthesize(text, cfg))
         if not chunks:
             return np.zeros(1, dtype=np.float32), 22050
@@ -671,7 +680,7 @@ class MMSNepali:
 
     def synth(self, text: str) -> tuple[np.ndarray, int]:
         with self.torch.no_grad():
-            wav = self.model(**self.tok(text, return_tensors="pt")).waveform[0].numpy()
+            wav = self.model(**self.tok(spell_numbers(text), return_tensors="pt")).waveform[0].numpy()
         return wav.astype(np.float32), self.model.config.sampling_rate
 
 
